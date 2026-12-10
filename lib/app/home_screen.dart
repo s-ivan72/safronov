@@ -1,0 +1,118 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../features/contacts/contacts_screen.dart';
+import '../features/coverage/coverage_screen.dart';
+import '../features/fishing/fishing_screen.dart';
+import '../features/ice_water/ice_water_screen.dart';
+import '../features/im_ok/im_ok_screen.dart';
+import '../features/map/map_screen.dart';
+import '../features/reminders/reminders_screen.dart';
+import '../features/salt_licks/salt_licks_screen.dart';
+import '../features/track/track_screen.dart';
+import '../features/wind/wind_screen.dart';
+import 'regions.dart';
+
+/// Главный экран: выбор региона и список функций (десять фишек из плана).
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  Region _region = kRegions.first;
+
+  void _open(Widget screen) {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = <_Item>[
+      _Item(
+        'Карта и границы охотугодий',
+        'Фишка 1 (рабочий минимум)',
+        () => _open(MapScreen(region: _region)),
+      ),
+      _Item(
+        'Лёд и уровень воды',
+        'Фишка 10 (рабочий минимум)',
+        () => _open(IceWaterScreen(region: _region)),
+      ),
+      _Item(
+        'Сотовая связь и путь к зоне',
+        'Фишка 2 (заглушка)',
+        () => _open(const CoverageScreen()),
+      ),
+      _Item(
+        'Солонцы',
+        'Фишка 3 (заглушка)',
+        () => _open(const SaltLicksScreen()),
+      ),
+      _Item(
+        'Рыбалка по сезонам',
+        'Фишка 4 (заглушка)',
+        () => _open(const FishingScreen()),
+      ),
+      _Item(
+        'Контакты охотхозяйств',
+        'Фишка 5 (заглушка)',
+        () => _open(const ContactsScreen()),
+      ),
+      _Item(
+        '«Я в порядке»',
+        'Фишка 6 (заглушка, SMS через намерение)',
+        () => _open(const ImOkScreen()),
+      ),
+      _Item(
+        'Сезоны и квоты',
+        'Фишка 7 (заглушка)',
+        () => _open(const RemindersScreen()),
+      ),
+      _Item(
+        'Ветер по маршруту',
+        'Фишка 8 (заглушка)',
+        () => _open(const WindScreen()),
+      ),
+      _Item(
+        'Трек и определитель звонков',
+        'Фишка 9 (заглушка)',
+        () => _open(const TrackScreen()),
+      ),
+    ];
+    return Scaffold(
+      appBar: AppBar(title: const Text('Мой Навигатор')),
+      body: ListView(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: DropdownButton<Region>(
+              value: _region,
+              isExpanded: true,
+              items: [
+                for (final r in kRegions)
+                  DropdownMenuItem(value: r, child: Text(r.nameRu)),
+              ],
+              onChanged: (r) => setState(() => _region = r ?? _region),
+            ),
+          ),
+          for (final i in items)
+            ListTile(
+              title: Text(i.title),
+              subtitle: Text(i.subtitle),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: i.onTap,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Item {
+  _Item(this.title, this.subtitle, this.onTap);
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+}

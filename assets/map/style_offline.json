@@ -1,0 +1,17 @@
+{
+  "version": 8,
+  "name": "moj-navigator-offline",
+  "sources": {
+    "basemap": {
+      "type": "vector",
+      "url": "pmtiles://__PMTILES_URL__"
+    }
+  },
+  "layers": [
+    { "id": "bg", "type": "background", "paint": { "background-color": "#EAF0E4" } },
+    { "id": "water", "type": "fill", "source": "basemap", "source-layer": "water",
+      "paint": { "fill-color": "#A9CDEB" } },
+    { "id": "roads", "type": "line", "source": "basemap", "source-layer": "transportation",
+      "paint": { "line-color": "#8A8A8A", "line-width": 1 } }
+  ]
+}

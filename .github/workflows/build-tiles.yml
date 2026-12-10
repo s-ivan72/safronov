@@ -1,0 +1,67 @@
+name: build-tiles
+
+# Ручной запуск: качает дамп Geofabrik, режет три региона, строит тайлы Valhalla
+# и выкладывает их как файл релиза. Занимает долго (десятки минут) и много диска.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Тег релиза с тайлами, например tiles-2026-12'
+        required: true
+        default: 'tiles-latest'
+
+permissions:
+  contents: write   # нужно для создания релиза
+
+env:
+  VALHALLA_IMAGE: ghcr.io/valhalla/valhalla:3.9.3
+
+jobs:
+  tiles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Установить osmium-tool
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y osmium-tool
+
+      - name: Скачать дамп Geofabrik
+        run: tools/data/10_download.sh
+
+      - name: Вырезать регионы по границам relation
+        run: tools/data/20_extract_regions.sh
+
+      - name: Туристический слой OSM
+        run: tools/data/30_tourism_layer.sh
+
+      - name: Тайлы Valhalla (Docker)
+        run: tools/data/40_valhalla_tiles.sh
+
+      - name: Подготовить файлы релиза (лимит 2 ГиБ на файл)
+        run: |
+          mkdir -p release
+          cd tools/data/work
+          cp valhalla/valhalla_tiles.tar ../../../release/
+          for r in altai krasnoyarsk khakassia; do
+            gzip -k -c "$r-tourism.geojsonseq" > "../../../release/$r-tourism.geojsonseq.gz"
+          done
+          cd ../../../release
+          # Если tar больше 1900 МБ, режем на части: склеить cat valhalla_tiles.tar.part-* > valhalla_tiles.tar
+          if [ "$(stat -c %s valhalla_tiles.tar)" -gt 2040109465 ]; then
+            split -b 1900M -d valhalla_tiles.tar valhalla_tiles.tar.part-
+            rm valhalla_tiles.tar
+          fi
+          sha256sum * > SHA256SUMS.txt
+          ls -la
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: Тайлы ${{ inputs.tag }}
+          body: |
+            Данные OSM: Geofabrik (siberian-fed-district), (c) участники OpenStreetMap, ODbL.
+            Тайлы Valhalla собраны в образе ${{ env.VALHALLA_IMAGE }}.
+          files: release/*

@@ -1,0 +1,31 @@
+name: moj_navigator
+description: "Мой Навигатор: офлайн-навигация по охотхозяйствам (Алтай, Красноярский край, Хакасия)."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+  maplibre_gl: ^0.28.1
+  sqflite: ^2.4.6
+  path: ^1.9.1
+  path_provider: ^2.1.6
+  geolocator: ^14.2.0
+  url_launcher: ^6.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/db/
+    - assets/map/
+    - assets/data/

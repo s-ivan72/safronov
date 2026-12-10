@@ -1,0 +1,19 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "ДЕМО: не настоящие границы",
+        "user": "тестовые данные",
+        "source_url": null,
+        "source_date": null,
+        "verified": false
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[90.0, 53.3], [90.3, 53.3], [90.3, 53.5], [90.0, 53.5], [90.0, 53.3]]]
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "version": 8,
+  "name": "moj-navigator-empty",
+  "sources": {},
+  "layers": [
+    { "id": "bg", "type": "background", "paint": { "background-color": "#EAF0E4" } }
+  ]
+}
