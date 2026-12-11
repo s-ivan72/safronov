@@ -58,3 +58,9 @@ android/.kotlin/
 
 # Офлайн-карты: скачиваются из релиза maps-20261211 (см. tools/data/basemaps.md)
 /assets/packs/*.pmtiles
+
+# Ключ подписи релиза: хранится в секретах GitHub и в резервной копии вне репозитория
+*.jks
+*.keystore
+safronov-keys/
+key.properties

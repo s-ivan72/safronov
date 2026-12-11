@@ -4,6 +4,11 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Постоянный ключ подписи: секреты GitHub Actions (ANDROID_KEYSTORE_*). Локально, если их нет,
+// сборка подписывается debug-ключом, как раньше.
+val releaseKeystorePath: String? = System.getenv("ANDROID_KEYSTORE_PATH")
+val hasReleaseKey: Boolean = !releaseKeystorePath.isNullOrBlank() && file(releaseKeystorePath!!).exists()
+
 android {
     namespace = "ru.mojnavigator.moj_navigator"
     compileSdk = flutter.compileSdkVersion
@@ -38,11 +43,28 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("releaseKey") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                // v1 нужен старым Android и некоторым установщикам (BlueStacks), v2/v3: новые.
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: своя подпись релиза (keystore в секретах GitHub). Сейчас подпись debug-ключом,
-            // чтобы APK из CI вообще устанавливался. Для RuStore/Google Play так нельзя.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("releaseKey")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }
