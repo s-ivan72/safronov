@@ -696,6 +696,8 @@ class _MapScreenState extends State<MapScreen> {
                         zoom: focus ? 13 : widget.region.zoom,
                       ),
                       minMaxZoomPreference: const MinMaxZoomPreference(3, 17),
+                      // Без этого cameraPosition всегда null и «Точка» ставилась в центр региона.
+                      trackCameraPosition: true,
                       onMapCreated: _onMapCreated,
                       onStyleLoadedCallback: _onStyleLoaded,
                       onMapLongClick: _onLongClick,
@@ -755,9 +757,10 @@ class _MapScreenState extends State<MapScreen> {
                 ),
                 if (_status.isNotEmpty)
                   Positioned(
+                    // Над кнопкой «Точка», чтобы не перекрывать её.
                     left: 8,
-                    right: 96,
-                    bottom: 8,
+                    right: 8,
+                    bottom: 84,
                     child: Card(
                       child: Padding(
                         padding: const EdgeInsets.all(8),
