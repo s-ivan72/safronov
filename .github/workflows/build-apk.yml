@@ -30,6 +30,15 @@ jobs:
           flutter-version: '3.50.2'
           cache: true
 
+      # Офлайн-карты регионов лежат в отдельном релизе maps-20261211 (в git их нет: ~220 МБ).
+      - name: Скачать карты регионов в assets/packs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p assets/packs
+          gh release download maps-20261211 --repo "$GITHUB_REPOSITORY" --dir assets/packs --pattern '*.pmtiles' --clobber
+          ls -la assets/packs
+
       - run: flutter --version
       - run: flutter pub get
       - run: flutter analyze

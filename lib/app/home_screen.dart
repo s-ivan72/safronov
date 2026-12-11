@@ -33,7 +33,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final items = <_Item>[
       _Item(
         'Карта и границы охотугодий',
-        'Фишка 1 (рабочий минимум)',
+        'Офлайн-карта региона, солонцы и рыбалка на карте',
         () {
           if (Diag.safeMode) {
             _open(_SafeModeStub(title: _region.nameRu));
@@ -55,13 +55,13 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       _Item(
         'Солонцы',
-        'Фишка 3 (заглушка)',
-        () => _open(const SaltLicksScreen()),
+        'Точки на карте, подписи, список (работает офлайн)',
+        () => _open(SaltLicksScreen(region: _region)),
       ),
       _Item(
         'Рыбалка по сезонам',
-        'Фишка 4 (заглушка)',
-        () => _open(const FishingScreen()),
+        'Места, рыба, фильтр по сезону (работает офлайн)',
+        () => _open(FishingScreen(region: _region)),
       ),
       _Item(
         'Контакты охотхозяйств',

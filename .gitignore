@@ -55,3 +55,6 @@ android/local.properties
 android/.gradle/
 .kotlin/
 android/.kotlin/
+
+# Офлайн-карты: скачиваются из релиза maps-20261211 (см. tools/data/basemaps.md)
+/assets/packs/*.pmtiles

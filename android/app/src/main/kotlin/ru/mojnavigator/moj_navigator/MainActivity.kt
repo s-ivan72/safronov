@@ -74,6 +74,9 @@ class MainActivity : FlutterActivity() {
             if (!flutterEngine.plugins.has(ValhallaPlugin::class.java)) {
                 flutterEngine.plugins.add(ValhallaPlugin())
             }
+            if (!flutterEngine.plugins.has(PacksPlugin::class.java)) {
+                flutterEngine.plugins.add(PacksPlugin())
+            }
         } catch (t: Throwable) {
             DiagFiles.log(applicationContext, "ValhallaPlugin: $t")
         }

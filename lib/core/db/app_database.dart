@@ -6,38 +6,188 @@ import '../../app/regions.dart';
 
 /// Локальная БД приложения (SQLite). Схема лежит в assets/db/schema.sql.
 ///
-/// Нужны R-tree и FTS5. Работают ли они в системном SQLite на нужных версиях Android,
-/// надо проверить на эмуляторе (требует проверки).
+/// Версии схемы:
+///  1: исходная схема (schema.sql).
+///  2: солонцы и места рыбалки пользователя (поля seasons/note/updated_at у fishing_spots),
+///     триггеры солонцов и рыбалки убраны: индексы (R-tree, FTS5) обновляет код и только
+///     если эти модули есть в SQLite устройства. Так запись не ломается на старых Android,
+///     где R-tree или FTS5 нет (требует проверки на конкретных устройствах).
 class AppDatabase {
   AppDatabase._(this.db);
 
   final Database db;
 
+  static const int schemaVersion = 2;
+
   static AppDatabase? _instance;
+
+  /// Таблицы/модули, которые не создались при установке (нет R-tree или FTS5 в SQLite).
+  static final List<String> skippedStatements = [];
 
   static Future<AppDatabase> open() async {
     final existing = _instance;
     if (existing != null) return existing;
     final path = p.join(await getDatabasesPath(), 'moj_navigator.db');
-    final db = await openDatabase(
-      path,
-      version: 1,
-      onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
-      onCreate: (db, version) async {
-        final sql = await rootBundle.loadString('assets/db/schema.sql');
-        for (final stmt in splitSchema(sql)) {
-          await db.execute(stmt);
-        }
-        for (final r in kRegions) {
-          await db.insert('regions', {
-            'code': r.code,
-            'name_ru': r.nameRu,
-            'osm_relation': r.osmRelation,
-          });
-        }
-      },
+    final db = await openWith(
+      factory: databaseFactory,
+      path: path,
+      loadSchema: () => rootBundle.loadString('assets/db/schema.sql'),
     );
-    return _instance = AppDatabase._(db);
+    return _instance = db;
+  }
+
+  /// Открыть БД через заданную фабрику (в тестах: sqflite_common_ffi, база в памяти).
+  static Future<AppDatabase> openWith({
+    required DatabaseFactory factory,
+    required String path,
+    required Future<String> Function() loadSchema,
+    int version = schemaVersion,
+  }) async {
+    final db = await factory.openDatabase(
+      path,
+      options: OpenDatabaseOptions(
+        version: version,
+        onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
+        onCreate: (db, v) async {
+          await createV1(db, await loadSchema());
+          if (v >= 2) await migrateToV2(db);
+        },
+        onUpgrade: (db, oldV, newV) async {
+          if (oldV < 2 && newV >= 2) await migrateToV2(db);
+        },
+      ),
+    );
+    return AppDatabase._(db);
+  }
+
+  /// Схема версии 1. Виртуальные таблицы (R-tree, FTS5) необязательны: если модуля нет,
+  /// команда пропускается, остальная база создаётся.
+  static Future<void> createV1(DatabaseExecutor db, String sql) async {
+    for (final stmt in splitSchema(sql)) {
+      try {
+        await db.execute(stmt);
+      } on DatabaseException {
+        if (stmt.contains('CREATE VIRTUAL TABLE')) {
+          skippedStatements.add(stmt.split('\n').first);
+          continue;
+        }
+        rethrow;
+      }
+    }
+    for (final r in kRegions) {
+      await db.insert('regions', {
+        'code': r.code,
+        'name_ru': r.nameRu,
+        'osm_relation': r.osmRelation,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+  }
+
+  /// Миграция 1 -> 2. Старые данные не трогаем, только добавляем столбцы и убираем триггеры.
+  static Future<void> migrateToV2(DatabaseExecutor db) async {
+    final cols = (await db.rawQuery('PRAGMA table_info(fishing_spots)'))
+        .map((r) => r['name'] as String)
+        .toSet();
+    for (final c in ['seasons', 'note', 'updated_at']) {
+      if (!cols.contains(c)) {
+        await db.execute('ALTER TABLE fishing_spots ADD COLUMN $c TEXT');
+      }
+    }
+    for (final t in ['trg_sl_ai', 'trg_sl_ad', 'trg_fs_ai', 'trg_fs_ad']) {
+      await db.execute('DROP TRIGGER IF EXISTS $t');
+    }
+    // Если R-tree не создался (системный SQLite Android без rtree: проверено на эмуляторе Android 11),
+    // триггер удаления угодья ломал бы удаление.
+    if (!await tableExists(db, 'hunting_grounds_rtree')) {
+      await db.execute('DROP TRIGGER IF EXISTS trg_hg_ad');
+      if (await tableExists(db, 'names_fts')) {
+        await db.execute(
+          "CREATE TRIGGER IF NOT EXISTS trg_hg_ad2 AFTER DELETE ON hunting_grounds BEGIN "
+          "DELETE FROM names_fts WHERE ref_type = 'hunting_ground' AND ref_id = old.id; END",
+        );
+      }
+    }
+    // Если FTS5 не создался, триггеры по нему ломали бы любую запись в эти таблицы.
+    if (!await tableExists(db, 'names_fts')) {
+      for (final t in ['trg_hg_ai', 'trg_hg_ad', 'trg_hg_ad2', 'trg_wb_ai', 'trg_wb_ad']) {
+        await db.execute('DROP TRIGGER IF EXISTS $t');
+      }
+    }
+    // Новые регионы (Алтайский край, Тыва) в справочник.
+    for (final r in kRegions) {
+      await db.insert('regions', {
+        'code': r.code,
+        'name_ru': r.nameRu,
+        'osm_relation': r.osmRelation,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      await db.update('regions', {'name_ru': r.nameRu},
+          where: 'code = ?', whereArgs: [r.code]);
+    }
+    await db.execute(
+      "INSERT OR REPLACE INTO data_meta(key, value) VALUES ('schema_version', '2')",
+    );
+  }
+
+  static Future<bool> tableExists(DatabaseExecutor db, String name) async {
+    final r = await db.rawQuery(
+      "SELECT 1 FROM sqlite_master WHERE name = ? AND type IN ('table','view')",
+      [name],
+    );
+    return r.isNotEmpty;
+  }
+
+  /// Обновить R-tree и поиск по названию для точки. Без ошибок, если модулей нет.
+  Future<void> indexPoint({
+    required String table,
+    required String refType,
+    required int id,
+    required double lat,
+    required double lon,
+    required String name,
+  }) async {
+    try {
+      await db.execute(
+        'INSERT OR REPLACE INTO ${table}_rtree(id, min_lon, max_lon, min_lat, max_lat) VALUES (?,?,?,?,?)',
+        [id, lon, lon, lat, lat],
+      );
+    } on DatabaseException {
+      // нет R-tree
+    }
+    try {
+      await db.delete(
+        'names_fts',
+        where: 'ref_type = ? AND ref_id = ?',
+        whereArgs: [refType, id],
+      );
+      await db.insert('names_fts', {
+        'name': name,
+        'ref_type': refType,
+        'ref_id': id,
+      });
+    } on DatabaseException {
+      // нет FTS5
+    }
+  }
+
+  Future<void> unindexPoint({
+    required String table,
+    required String refType,
+    required int id,
+  }) async {
+    try {
+      await db.delete('${table}_rtree', where: 'id = ?', whereArgs: [id]);
+    } on DatabaseException {
+      // нет R-tree
+    }
+    try {
+      await db.delete(
+        'names_fts',
+        where: 'ref_type = ? AND ref_id = ?',
+        whereArgs: [refType, id],
+      );
+    } on DatabaseException {
+      // нет FTS5
+    }
   }
 
   /// Делит schema.sql на команды по строкам-разделителям (две черты, пробел, два знака «@»).
@@ -46,7 +196,15 @@ class AppDatabase {
     return sql
         .split(RegExp(r'^-- @@\s*$', multiLine: true))
         .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
+        .where((s) => s.isNotEmpty && !_onlyComments(s))
         .toList();
+  }
+
+  /// Кусок из одних комментариев: Android-SQLite на нём падает с «not an error».
+  static bool _onlyComments(String s) {
+    return s
+        .split('\n')
+        .map((l) => l.trim())
+        .every((l) => l.isEmpty || l.startsWith('--'));
   }
 }

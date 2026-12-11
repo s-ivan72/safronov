@@ -121,6 +121,11 @@ class LauncherActivity : Activity() {
                 } catch (t: Throwable) {
                     line("ValhallaPlugin не подключился: $t")
                 }
+                try {
+                    engine.plugins.add(PacksPlugin())
+                } catch (t: Throwable) {
+                    line("PacksPlugin не подключился: $t")
+                }
                 installDiagChannel(engine)
                 FlutterEngineCache.getInstance().put(ENGINE_ID, engine)
                 stage4(engine)
