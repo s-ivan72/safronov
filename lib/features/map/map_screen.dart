@@ -1,15 +1,20 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' show Point;
 
 import 'package:flutter/gestures.dart';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/regions.dart';
 import '../../core/db/app_database.dart';
+import '../../core/geo/bearing.dart';
 import '../../core/diag/diag.dart';
 import '../fishing/fishing_edit_screen.dart';
 import '../fishing/fishing_filter_sheet.dart';
@@ -19,6 +24,7 @@ import '../hunting_grounds/hunting_ground_repository.dart';
 import '../hunting_grounds/hunting_grounds_layer.dart';
 import '../ice_water/ice_water_layer.dart';
 import '../ice_water/ice_water_repository.dart';
+import '../packs/region_manager_screen.dart';
 import '../routing/route_result.dart';
 import '../routing/valhalla_service.dart';
 import '../salt_licks/salt_lick_edit_screen.dart';
@@ -26,7 +32,7 @@ import '../salt_licks/salt_lick_repository.dart';
 import 'offline_style.dart';
 import 'points_layer.dart';
 
-/// Карта региона: офлайн-подложка (PMTiles из APK), границы охотугодий, лёд и вода,
+/// Карта региона: офлайн-подложка (скачанный пакет или обзор из APK), границы охотугодий, лёд и вода,
 /// солонцы, места рыбалки, маршрут Valhalla.
 class MapScreen extends StatefulWidget {
   const MapScreen({
@@ -64,6 +70,11 @@ class _MapScreenState extends State<MapScreen> {
   String _status = '';
   bool _layersReady = false;
 
+  /// Где я (последняя точка GPS), начало маршрута «отсюда», метка «Вернуться».
+  LatLng? _me;
+  LatLng? _routeFrom;
+  LatLng? _mark;
+
   /// Движение указателя: если палец/мышь сдвинулись, удержание не считается «долгим нажатием»
   /// (в BlueStacks зажатая кнопка мыши при перетаскивании приходит как долгое нажатие).
   Offset? _downPos;
@@ -73,6 +84,107 @@ class _MapScreenState extends State<MapScreen> {
   void initState() {
     super.initState();
     _init();
+    _loadMark();
+  }
+
+  static const _empty = {'type': 'FeatureCollection', 'features': <Object>[]};
+
+  Map<String, dynamic> _pointFc(LatLng? ll) => ll == null
+      ? _empty
+      : {
+          'type': 'FeatureCollection',
+          'features': [
+            {
+              'type': 'Feature',
+              'properties': <String, Object?>{},
+              'geometry': {
+                'type': 'Point',
+                'coordinates': [ll.longitude, ll.latitude],
+              },
+            },
+          ],
+        };
+
+  Future<File> _markFile() async =>
+      File(p.join((await getApplicationDocumentsDirectory()).path, 'mark.json'));
+
+  Future<void> _loadMark() async {
+    try {
+      final f = await _markFile();
+      if (!await f.exists()) return;
+      final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      _mark = LatLng((j['lat'] as num).toDouble(), (j['lon'] as num).toDouble());
+      if (_layersReady) await _controller?.setGeoJsonSource('mark-src', _pointFc(_mark));
+    } catch (_) {}
+  }
+
+  /// Текущее местоположение (GPS). null — нет разрешения или выключена геолокация.
+  Future<LatLng?> _locate() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        _setStatus('Геолокация выключена: включите GPS');
+        return null;
+      }
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+        _setStatus('Нет разрешения на геолокацию');
+        return null;
+      }
+      Position? pos;
+      try {
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            timeLimit: Duration(seconds: 20),
+          ),
+        );
+      } catch (_) {
+        pos = await Geolocator.getLastKnownPosition();
+      }
+      if (pos == null) {
+        _setStatus('GPS пока не определил место. Подождите на открытом месте.');
+        return null;
+      }
+      final ll = LatLng(pos.latitude, pos.longitude);
+      _me = ll;
+      if (_layersReady) await _controller?.setGeoJsonSource('me-src', _pointFc(ll));
+      return ll;
+    } catch (e) {
+      _setStatus('Ошибка GPS: $e');
+      return null;
+    }
+  }
+
+  void _setStatus(String s) {
+    if (mounted) setState(() => _status = s);
+  }
+
+  Future<void> _whereAmI() async {
+    final ll = await _locate();
+    if (ll == null) return;
+    await _controller?.animateCamera(CameraUpdate.newLatLngZoom(ll, 14));
+    _setStatus('Вы здесь: ${ll.latitude.toStringAsFixed(5)}, ${ll.longitude.toStringAsFixed(5)}');
+  }
+
+  Future<void> _setMark() async {
+    final ll = await _locate();
+    if (ll == null) return;
+    _mark = ll;
+    await (await _markFile()).writeAsString(jsonEncode({'lat': ll.latitude, 'lon': ll.longitude}));
+    if (_layersReady) await _controller?.setGeoJsonSource('mark-src', _pointFc(ll));
+    _setStatus('Метка поставлена. «Вернуться» покажет путь к ней.');
+  }
+
+  Future<void> _returnToMark() async {
+    final mark = _mark;
+    if (mark == null) {
+      _setStatus('Метки нет: сначала нажмите «Метка» там, куда надо вернуться.');
+      return;
+    }
+    final me = await _locate();
+    if (me == null) return;
+    await _buildRoute(mark, from: me);
   }
 
   Future<void> _init() async {
@@ -94,6 +206,8 @@ class _MapScreenState extends State<MapScreen> {
         _db = db;
         _status = !style.hasBasemap
             ? 'Нет офлайн-карты для региона «${widget.region.nameRu}» (${widget.region.packFile}): показан пустой фон'
+            : style.overviewOnly
+            ? 'Подробная карта региона не скачана: показан обзор. Кнопка ⬇ вверху — «Регионы и пакеты».'
             : db == null
             ? 'База данных не открылась: точки не показаны (см. журнал ошибок)'
             : '';
@@ -137,6 +251,28 @@ class _MapScreenState extends State<MapScreen> {
       'route-src',
       'route-line',
       const LineLayerProperties(lineColor: '#D32F2F', lineWidth: 4),
+    );
+    await c.addGeoJsonSource('mark-src', _pointFc(_mark));
+    await c.addCircleLayer(
+      'mark-src',
+      'mark-circle',
+      const CircleLayerProperties(
+        circleRadius: 9,
+        circleColor: '#FF6F00',
+        circleStrokeColor: '#FFFFFF',
+        circleStrokeWidth: 3,
+      ),
+    );
+    await c.addGeoJsonSource('me-src', _pointFc(_me));
+    await c.addCircleLayer(
+      'me-src',
+      'me-circle',
+      const CircleLayerProperties(
+        circleRadius: 9,
+        circleColor: '#1E88E5',
+        circleStrokeColor: '#FFFFFF',
+        circleStrokeWidth: 3,
+      ),
     );
     await _salt.add(c, await _saltFeatures());
     await _fish.add(c, await _fishFeatures());
@@ -284,14 +420,6 @@ class _MapScreenState extends State<MapScreen> {
                     'Рыбалка',
                     'fish',
                   ),
-                  if (withRoute)
-                    btn(
-                      ctx,
-                      Icons.alt_route,
-                      const Color(0xFFD32F2F),
-                      'Маршрут',
-                      'route',
-                    ),
                   IconButton(
                     tooltip: 'Закрыть',
                     iconSize: 30,
@@ -300,6 +428,16 @@ class _MapScreenState extends State<MapScreen> {
                   ),
                 ],
               ),
+              if (withRoute) ...[
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    btn(ctx, Icons.flag, const Color(0xFFD32F2F), 'Маршрут сюда', 'to'),
+                    btn(ctx, Icons.trip_origin, const Color(0xFF2E7D32), 'Маршрут отсюда', 'from'),
+                    const SizedBox(width: 48),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -310,8 +448,11 @@ class _MapScreenState extends State<MapScreen> {
         await _open(SaltLickEditScreen(lat: p.latitude, lon: p.longitude));
       case 'fish':
         await _open(FishingEditScreen(lat: p.latitude, lon: p.longitude));
-      case 'route':
+      case 'to':
         await _buildRoute(p);
+      case 'from':
+        _routeFrom = p;
+        _setStatus('Начало маршрута задано. Теперь выберите «Маршрут сюда» в нужной точке.');
     }
   }
 
@@ -386,32 +527,61 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  /// Маршрут: старт пока центр региона (TODO: текущее местоположение после кнопки «Поехали»).
-  Future<void> _buildRoute(LatLng dest) async {
+  /// Маршрут пешком (Valhalla, офлайн) в точку [dest]. Старт: [from], иначе точка «отсюда»,
+  /// иначе текущее местоположение (GPS). Нет пакета маршрутов или дорог рядом — прямая линия
+  /// с расстоянием и азимутом.
+  Future<void> _buildRoute(LatLng dest, {LatLng? from}) async {
     final c = _controller;
     if (c == null) return;
+    final start = from ?? _routeFrom ?? await _locate();
+    if (start == null) return;
+    _routeFrom = null;
+    final straight = straightLineText(start.latitude, start.longitude, dest.latitude, dest.longitude);
+    String? why;
     try {
       if (!_valhalla.isReady) {
-        final tar = await valhallaTilesFile();
+        final tar = await valhallaTilesFile(widget.region);
         if (!await tar.exists()) {
-          setState(
-            () => _status = 'Нет тайлов маршрутов: packs/valhalla_tiles.tar',
-          );
-          return;
+          why = 'пакет маршрутов не скачан';
+        } else {
+          await _valhalla.init(tar.path);
         }
-        await _valhalla.init(tar.path);
       }
-      final RouteResult r = await _valhalla.route(
-        fromLat: widget.region.centerLat,
-        fromLon: widget.region.centerLon,
-        toLat: dest.latitude,
-        toLon: dest.longitude,
-      );
-      await c.setGeoJsonSource('route-src', r.toGeoJson());
-      setState(() => _status = 'Маршрут: ${r.lengthKm.toStringAsFixed(1)} км');
+      if (_valhalla.isReady) {
+        final RouteResult r = await _valhalla.route(
+          fromLat: start.latitude,
+          fromLon: start.longitude,
+          toLat: dest.latitude,
+          toLon: dest.longitude,
+          costing: 'pedestrian',
+        );
+        await c.setGeoJsonSource('route-src', r.toGeoJson());
+        _setStatus(
+          'Пешком: ${r.lengthKm.toStringAsFixed(1).replaceAll('.', ',')} км, ~${durationRu(r.timeSeconds)}\n$straight',
+        );
+        return;
+      }
     } catch (e) {
-      setState(() => _status = 'Ошибка маршрута: $e');
+      why = 'нет дорог и троп рядом';
+      Diag.record('Маршрут', e, StackTrace.current);
     }
+    await c.setGeoJsonSource('route-src', {
+      'type': 'FeatureCollection',
+      'features': [
+        {
+          'type': 'Feature',
+          'properties': <String, Object?>{},
+          'geometry': {
+            'type': 'LineString',
+            'coordinates': [
+              [start.longitude, start.latitude],
+              [dest.longitude, dest.latitude],
+            ],
+          },
+        },
+      ],
+    });
+    _setStatus('$straight\n(маршрут по дорогам не построен: $why)');
   }
 
   void _switchRegion(Region r) {
@@ -428,6 +598,17 @@ class _MapScreenState extends State<MapScreen> {
     super.dispose();
   }
 
+  Widget _sideButton(IconData icon, String label, VoidCallback onTap) => FilledButton.tonalIcon(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          elevation: 3,
+        ),
+        onPressed: onTap,
+        icon: Icon(icon, size: 24),
+        label: Text(label, style: const TextStyle(fontSize: 16)),
+      );
+
   @override
   Widget build(BuildContext context) {
     final style = _style;
@@ -438,6 +619,13 @@ class _MapScreenState extends State<MapScreen> {
         actions: [
           if (kDebugMode)
             TextButton(onPressed: _importDemo, child: const Text('Демо')),
+          IconButton(
+            tooltip: 'Регионы и пакеты',
+            icon: const Icon(Icons.download_for_offline),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const RegionManagerScreen()),
+            ),
+          ),
           PopupMenuButton<Region>(
             tooltip: 'Регион',
             icon: const Icon(Icons.public),
@@ -459,7 +647,7 @@ class _MapScreenState extends State<MapScreen> {
           : FloatingActionButton.extended(
               heroTag: 'add-point',
               tooltip: 'Поставить точку в центре карты (под перекрестием)',
-              onPressed: () => _pointMenu(_center(), withRoute: false),
+              onPressed: () => _pointMenu(_center(), withRoute: true),
               icon: const Icon(Icons.add_location_alt, size: 28),
               label: const Text('Точка', style: TextStyle(fontSize: 18)),
             ),
@@ -542,6 +730,21 @@ class _MapScreenState extends State<MapScreen> {
                         ),
                       ],
                     ),
+                  ),
+                ),
+                // Где я / Метка / Вернуться — слева сверху.
+                Positioned(
+                  top: 12,
+                  left: 12,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _sideButton(Icons.my_location, 'Где я', _whereAmI),
+                      const SizedBox(height: 8),
+                      _sideButton(Icons.push_pin, 'Метка', _setMark),
+                      const SizedBox(height: 8),
+                      _sideButton(Icons.u_turn_left, 'Вернуться', _returnToMark),
+                    ],
                   ),
                 ),
                 // Перекрестие: куда встанет точка по кнопке «Точка».

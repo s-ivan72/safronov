@@ -6,7 +6,9 @@ import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import android.os.StatFs
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /**
@@ -17,6 +19,8 @@ import java.util.concurrent.Executors
  *  - copyAsset(asset: String, dest: String) -> размер файла в байтах
  *    asset: ключ Flutter-ресурса, например "assets/packs/khakassia.pmtiles".
  *    Пишет во временный файл и переименовывает: недокопированный файл не останется под нужным именем.
+ *  - freeBytes(path: String) -> свободно байт на разделе, где лежит path
+ *  - sha256(path: String) -> sha256 файла (hex), считается потоком в фоне
  */
 class PacksPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     private lateinit var channel: MethodChannel
@@ -35,9 +39,42 @@ class PacksPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method != "copyAsset") {
-            result.notImplemented()
-            return
+        when (call.method) {
+            "copyAsset" -> {}
+            "freeBytes" -> {
+                try {
+                    val path = call.argument<String>("path") ?: binding.applicationContext.filesDir.path
+                    var f = File(path)
+                    while (!f.exists() && f.parentFile != null) f = f.parentFile!!
+                    result.success(StatFs(f.path).availableBytes)
+                } catch (t: Throwable) {
+                    result.error("STATFS", t.toString(), null)
+                }
+                return
+            }
+            "sha256" -> {
+                val path = call.argument<String>("path")
+                if (path == null) { result.error("ARGS", "нужен path", null); return }
+                worker.execute {
+                    try {
+                        val md = MessageDigest.getInstance("SHA-256")
+                        val buf = ByteArray(256 * 1024)
+                        File(path).inputStream().use { input ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                md.update(buf, 0, n)
+                            }
+                        }
+                        val hex = md.digest().joinToString("") { "%02x".format(it) }
+                        main.post { result.success(hex) }
+                    } catch (t: Throwable) {
+                        main.post { result.error("SHA", t.toString(), null) }
+                    }
+                }
+                return
+            }
+            else -> { result.notImplemented(); return }
         }
         val asset = call.argument<String>("asset")
         val dest = call.argument<String>("dest")

@@ -30,13 +30,14 @@ jobs:
           flutter-version: '3.50.2'
           cache: true
 
-      # Офлайн-карты регионов лежат в отдельном релизе maps-20261211 (в git их нет: ~220 МБ).
-      - name: Скачать карты регионов в assets/packs
+      # Лёгкий APK: внутри только обзорная карта 5 регионов (z≤8, ~6 МБ). Подробные карты и маршруты
+      # скачиваются в приложении («Регионы и пакеты») из релиза packs-20261211 (в git их нет).
+      - name: Скачать обзорную карту в assets/packs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p assets/packs
-          gh release download maps-20261211 --repo "$GITHUB_REPOSITORY" --dir assets/packs --pattern '*.pmtiles' --clobber
+          gh release download packs-20261211 --repo "$GITHUB_REPOSITORY" --dir assets/packs --pattern 'overview.pmtiles' --clobber
           ls -la assets/packs
 
       - run: flutter --version

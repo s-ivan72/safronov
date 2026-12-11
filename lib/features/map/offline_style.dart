@@ -8,7 +8,7 @@ import '../../app/regions.dart';
 
 /// Версия встроенных подложек. Увеличить при замене файлов в assets/packs:
 /// тогда при запуске файлы скопируются заново.
-const String kPacksVersion = '2026-12-11c';
+const String kPacksVersion = '2026-12-11d';
 
 /// Шрифты подписей (glyphs PBF) в assets/glyphs/<шрифт>/<диапазон>.pbf.
 const List<String> kGlyphFonts = ['NotoSansRegular', 'NotoSansMedium', 'NotoSansItalic'];
@@ -28,18 +28,30 @@ Future<Directory> packsDir() async {
   return dir;
 }
 
-/// Подложка региона в папке приложения: `<documents>/packs/<packFile>`.
+/// Подложка региона в папке приложения: `<documents>/packs/<packFile>` (скачивается в менеджере регионов).
 Future<File> regionPackFile(Region r) async =>
     File(p.join((await packsDir()).path, r.packFile));
 
-/// Tar-экстракт Valhalla: `<documents>/packs/valhalla_tiles.tar`
-Future<File> valhallaTilesFile() async =>
-    File(p.join((await packsDir()).path, 'valhalla_tiles.tar'));
+/// Tar-экстракт Valhalla региона: `<documents>/packs/valhalla_<код>.tar`
+Future<File> valhallaTilesFile(Region r) async =>
+    File(p.join((await packsDir()).path, 'valhalla_${r.code}.tar'));
 
-/// MapLibre читает PMTiles только с диска (не из APK), поэтому встроенный файл копируется
-/// в папку приложения при первом открытии региона (потоком, нативным кодом).
-Future<File?> ensureRegionPack(Region r) async {
+/// Обзорная карта всех 5 регионов (z≤8), встроена в APK: `assets/packs/overview.pmtiles`.
+const String kOverviewAsset = 'assets/packs/overview.pmtiles';
+
+/// Скачанная (проверенная по sha256) подложка региона, либо файл, оставшийся от v0.2.1
+/// (тогда подложки были встроены в APK и копировались с меткой `.version`).
+Future<File?> installedRegionPack(Region r) async {
   final f = await regionPackFile(r);
+  if (!await f.exists()) return null;
+  if (await File('${f.path}.sha256').exists() || await File('${f.path}.version').exists()) return f;
+  return null;
+}
+
+/// MapLibre читает PMTiles только с диска (не из APK), поэтому обзорная карта копируется
+/// в папку приложения при первом запуске (потоком, нативным кодом).
+Future<File?> ensureOverviewPack() async {
+  final f = File(p.join((await packsDir()).path, 'overview.pmtiles'));
   final marker = File('${f.path}.version');
   if (await f.exists() &&
       await marker.exists() &&
@@ -47,16 +59,20 @@ Future<File?> ensureRegionPack(Region r) async {
     return f;
   }
   try {
-    await _packsChannel.invokeMethod<int>('copyAsset', {
-      'asset': 'assets/packs/${r.packFile}',
-      'dest': f.path,
-    });
+    await _packsChannel.invokeMethod<int>('copyAsset', {'asset': kOverviewAsset, 'dest': f.path});
     await marker.writeAsString(kPacksVersion);
     return f;
   } catch (_) {
-    // В APK нет подложки этого региона (или не хватило места).
     return await f.exists() ? f : null;
   }
+}
+
+/// Подложка для региона: скачанная подробная, иначе обзорная.
+Future<(File, bool)?> ensureRegionPack(Region r) async {
+  final f = await installedRegionPack(r);
+  if (f != null) return (f, false);
+  final o = await ensureOverviewPack();
+  return o == null ? null : (o, true);
 }
 
 /// Шрифты подписей: копируются в `<documents>/glyphs/` один раз (около 13 МБ).
@@ -84,7 +100,10 @@ Future<Directory> ensureGlyphs() async {
 }
 
 class OfflineStyle {
-  const OfflineStyle(this.json, {required this.hasBasemap});
+  const OfflineStyle(this.json, {required this.hasBasemap, this.overviewOnly = false});
+
+  /// Подробной карты региона нет: показана только обзорная (мелкий масштаб).
+  final bool overviewOnly;
 
   /// Стиль MapLibre в виде JSON-строки (подходит для MapLibreMap.styleString).
   final String json;
@@ -101,12 +120,13 @@ String fillStyleTemplate(String tpl, {required String pmtilesPath, required Stri
 /// (protomaps basemaps-assets). Нужно только для проверки, где ломаются подписи.
 const bool kGlyphsRemote = bool.fromEnvironment('GLYPHS_REMOTE');
 
-/// Стиль карты региона: подложка PMTiles из APK, иначе пустой фон.
+/// Стиль карты региона: скачанная подложка, иначе обзорная из APK, иначе пустой фон.
 /// Никаких адресов в интернете: всё из файлов на устройстве.
 Future<OfflineStyle> loadOfflineStyle([Region? region]) async {
   final r = region ?? kRegions.first;
-  final file = await ensureRegionPack(r);
-  if (file != null) {
+  final pack = await ensureRegionPack(r);
+  if (pack != null) {
+    final (file, overview) = pack;
     final glyphs = await ensureGlyphs();
     var tpl = await rootBundle.loadString('assets/map/style_offline.json');
     if (kGlyphsRemote) {
@@ -119,6 +139,7 @@ Future<OfflineStyle> loadOfflineStyle([Region? region]) async {
     return OfflineStyle(
       fillStyleTemplate(tpl, pmtilesPath: file.path, glyphsDir: glyphs.path),
       hasBasemap: true,
+      overviewOnly: overview,
     );
   }
   return OfflineStyle(

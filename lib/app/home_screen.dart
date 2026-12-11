@@ -6,6 +6,7 @@ import '../features/fishing/fishing_screen.dart';
 import '../features/ice_water/ice_water_screen.dart';
 import '../features/im_ok/im_ok_screen.dart';
 import '../features/map/map_screen.dart';
+import '../features/packs/region_manager_screen.dart';
 import '../features/reminders/reminders_screen.dart';
 import '../features/salt_licks/salt_licks_screen.dart';
 import '../features/track/track_screen.dart';
@@ -42,6 +43,11 @@ class _HomeScreenState extends State<HomeScreen> {
             _open(MapScreen(region: _region));
           }
         },
+      ),
+      _Item(
+        'Регионы и пакеты',
+        'Скачать подробную карту и маршруты региона (нужен интернет один раз)',
+        () => _open(const RegionManagerScreen()),
       ),
       _Item(
         'Лёд и уровень воды',

@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moj_navigator/core/geo/bearing.dart';
+import 'package:moj_navigator/features/packs/pack_manifest.dart';
 import 'package:moj_navigator/app/regions.dart';
 import 'package:moj_navigator/core/db/app_database.dart';
 import 'package:moj_navigator/core/geo/geo_utils.dart';
@@ -187,13 +189,46 @@ void main() {
   });
 
   group('Офлайн-карта', () {
-    test('у каждого региона есть файл подложки в assets/packs', () {
-      for (final r in kRegions) {
-        final f = File('assets/packs/${r.packFile}');
-        expect(f.existsSync(), isTrue, reason: r.packFile);
-        expect(f.lengthSync(), greaterThan(1000000), reason: r.packFile);
-      }
+    test('в APK только обзорная карта (лёгкий APK)', () {
+      final o = File('assets/packs/overview.pmtiles');
+      expect(o.existsSync(), isTrue);
+      expect(o.lengthSync(), greaterThan(1000000));
+      expect(o.lengthSync(), lessThan(20 * 1024 * 1024));
+      final others = Directory('assets/packs')
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.pmtiles') && !f.path.endsWith('overview.pmtiles'));
+      expect(others, isEmpty);
       expect(kRegions.first.code, 'khakassia');
+    });
+
+    test('manifest пакетов: разбор и поиск', () {
+      final m = PackManifest.parse('''{"version":"20261211","packs":[
+        {"region":"khakassia","layer":"basemap","file":"khakassia.pmtiles","size":22831659,
+         "sha256":"E4B3","url":"https://x/khakassia.pmtiles"},
+        {"region":"tyva","layer":"valhalla","file":"valhalla_tyva.tar","size":5,"sha256":"aa","url":"u"},
+        {"region":"tyva","layer":"unknown","file":"x","size":1,"sha256":"bb","url":"u"}]}''');
+      expect(m.version, '20261211');
+      expect(m.items.length, 2);
+      expect(m.find('khakassia', PackLayer.basemap)!.sha256, 'e4b3');
+      expect(m.find('tyva', PackLayer.valhalla)!.file, 'valhalla_tyva.tar');
+      expect(m.find('tyva', PackLayer.basemap), isNull);
+      expect(formatBytes(22831659), '21,8 МБ');
+      for (final r in kRegions) {
+        expect(r.packFile.endsWith('.pmtiles'), isTrue);
+      }
+    });
+
+    test('расстояние и азимут по прямой', () {
+      // Абакан -> Красноярск: около 275 км на север-северо-восток.
+      final d = distanceKm(53.72, 91.43, 56.01, 92.87);
+      expect(d, inInclusiveRange(270, 280));
+      final b = bearingDeg(53.72, 91.43, 56.01, 92.87);
+      expect(b, inInclusiveRange(15, 25));
+      expect(compassRu(b), 'С');
+      expect(compassRu(225), 'ЮЗ');
+      expect(straightLineText(53.72, 91.43, 53.72, 91.44), contains('м, азимут 90° (В)'));
+      expect(durationRu(5100), '1 ч 25 мин');
     });
 
     test('стиль без адресов в интернете, шрифты на месте', () {
