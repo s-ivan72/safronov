@@ -36,9 +36,16 @@ jobs:
       - run: flutter test
       - run: flutter build apk --release
 
+      # Минимальное тестовое приложение «Тест Флаттер» (проверка, работает ли Flutter вообще).
+      - run: flutter pub get && flutter build apk --release
+        working-directory: tools/hello_flutter
+      - run: cp tools/hello_flutter/build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/moj-navigator-test-minimal.apk
+
       - uses: actions/upload-artifact@v7
         with:
           name: moj-navigator-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/flutter-apk/moj-navigator-test-minimal.apk
           if-no-files-found: error
           retention-days: 14

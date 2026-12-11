@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 /// Метка сборки: показывается на экране, чтобы было видно, какая версия установлена.
-const String kBuildLabel = '0.1.1-debug-diag';
+const String kBuildLabel = '0.1.2-diag2';
 
 /// Одна записанная ошибка.
 class DiagError {

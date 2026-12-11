@@ -18,6 +18,9 @@ import java.util.concurrent.Executors
  *  - route(request: String)   - JSON запроса Valhalla /route, возвращает JSON ответа (строка)
  *  - close()                  - освобождает движок
  *
+ * Нативная библиотека Valhalla грузится лениво: только при первом "init" (построение маршрута)
+ * или по явному "selfTest". При регистрации плагина ничего тяжёлого не делается.
+ *
  * Движок строится долго, поэтому один экземпляр на всё время работы; вызовы идут в фоновом потоке.
  * Код написан по исходникам valhalla-mobile 0.6.6 (Valhalla(context, config), routeRaw(json), close()).
  */
@@ -57,6 +60,10 @@ class ValhallaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                         val engine = valhalla ?: throw IllegalStateException("Valhalla is not initialised")
                         val json = engine.routeRaw(request)
                         reply { result.success(json) }
+                    }
+                    "ping" -> {
+                        // Проверка, что плагин подключён. Библиотеку Valhalla НЕ грузит.
+                        reply { result.success("ok") }
                     }
                     "selfTest" -> {
                         // Только проверка: нативная библиотека Valhalla загружается без падения.

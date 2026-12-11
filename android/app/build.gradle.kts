@@ -30,6 +30,14 @@ android {
         versionName = flutter.versionName
     }
 
+    // .so-файлы сжаты и распаковываются при установке (extractNativeLibs=true).
+    // Эмуляторы с трансляцией ARM (BlueStacks) надёжнее грузят распакованные библиотеки.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     buildTypes {
         release {
             // TODO: своя подпись релиза (keystore в секретах GitHub). Сейчас подпись debug-ключом,

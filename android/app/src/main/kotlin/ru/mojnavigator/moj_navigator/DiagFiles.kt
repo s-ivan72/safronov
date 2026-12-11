@@ -72,7 +72,24 @@ object DiagFiles {
         }
     }
 
-    fun setStage(ctx: Context, stage: String) = write(ctx, "last_stage.txt", stage)
+    fun setStage(ctx: Context, stage: String) {
+        write(ctx, "last_stage.txt", stage)
+        log(ctx, "этап: $stage")
+    }
+
+    /** Журнал нативных этапов (native_log.txt), обрезается при каждом новом процессе до ~64 КБ. */
+    fun log(ctx: Context, line: String) {
+        val t = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+        write(ctx, "native_log.txt", "$t $line\n", append = true)
+    }
+
+    fun logTail(ctx: Context, maxChars: Int = 3000): String {
+        val s = read(ctx, "native_log.txt") ?: return "(журнал пуст)"
+        return if (s.length > maxChars) "…" + s.takeLast(maxChars) else s
+    }
+
+    fun flag(ctx: Context, name: String): Boolean = read(ctx, name) != null
+    fun setFlag(ctx: Context, name: String, on: Boolean) = if (on) write(ctx, name, "1") else delete(ctx, name)
     fun lastStage(ctx: Context): String = read(ctx, "last_stage.txt") ?: "(нет)"
 
     fun markLaunchStarted(ctx: Context) = write(ctx, "launch_started.flag", System.currentTimeMillis().toString())
@@ -94,6 +111,7 @@ object DiagFiles {
         if (read(ctx, "launch_started.flag") != null) {
             sb.append("== Прошлый запуск не дошёл до первого кадра ==\n")
                 .append("Последний этап: ").append(lastStage(ctx)).append('\n')
+                .append("Журнал этапов:\n").append(logTail(ctx)).append('\n')
                 .append("(Если вы просто закрыли приложение сразу при запуске, это сообщение ложное.)\n\n")
         }
         if (sb.isNotEmpty() && Build.VERSION.SDK_INT >= 30) {
@@ -109,6 +127,10 @@ object DiagFiles {
                 }
             } catch (_: Throwable) {}
         }
+        try {
+            val old = read(ctx, "native_log.txt")
+            if (old != null && old.length > 65536) write(ctx, "native_log.txt", old.takeLast(16384))
+        } catch (_: Throwable) {}
         return if (sb.isEmpty()) null else sb.toString()
     }
 }

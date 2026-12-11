@@ -54,10 +54,9 @@ class _StartupGateState extends State<StartupGate> {
       _Stage('Ресурсы приложения (assets/db/schema.sql)', () async {
         await rootBundle.loadString('assets/db/schema.sql');
       }),
-      _Stage('Мост Valhalla (нативный плагин)', () async {
-        // Только проверка, что плагин на месте: движок не запускается.
+      _Stage('Мост Valhalla (плагин на месте, библиотека не грузится)', () async {
         await const MethodChannel('ru.mojnavigator/valhalla')
-            .invokeMethod<void>('selfTest');
+            .invokeMethod<String>('ping');
       }),
       _Stage('База данных (sqflite, R-tree, FTS5)', () async {
         await AppDatabase.open();

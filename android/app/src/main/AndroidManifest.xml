@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Интернет нужен только для скачивания пакетов данных (карта, тайлы маршрутов). Навигация работает офлайн. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -27,13 +28,24 @@
 
     <application
         android:label="Мой Навигатор"
-        android:name="${applicationName}"
+        android:name=".DiagApp"
+        android:extractNativeLibs="true"
         android:icon="@mipmap/ic_launcher">
+        <!-- Нативный экран запуска (не Flutter): показывает этапы и диагностику. -->
+        <activity
+            android:name=".LauncherActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Black.NoTitleBar"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
         <activity
             android:name=".MainActivity"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTop"
-            android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
@@ -42,10 +54,6 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.LAUNCHER"/>
-            </intent-filter>
         </activity>
         <!-- Impeller (Vulkan) на BlueStacks часто даёт белый экран: используем проверенный Skia/OpenGL. -->
         <meta-data
@@ -54,6 +62,16 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Лишний автозапуск при старте процесса не нужен. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
+                tools:node="remove" />
+        </provider>
     </application>
 
     <queries>

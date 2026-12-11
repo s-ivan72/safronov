@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Тёмно-зелёный фон окна Flutter до первого кадра: так видно, на каком этапе стоим
+         (чёрный = нативный экран запуска, тёмно-зелёный = окно Flutter без кадра, белый = Flutter рисует). -->
+    <color name="diag_launch_bg">#FF1B3D27</color>
+</resources>
