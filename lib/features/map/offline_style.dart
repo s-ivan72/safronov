@@ -97,6 +97,10 @@ String fillStyleTemplate(String tpl, {required String pmtilesPath, required Stri
         .replaceAll('__PMTILES_URL__', 'file://$pmtilesPath')
         .replaceAll('__GLYPHS_URL__', 'file://$glyphsDir');
 
+/// Отладка подписей: собрать с --dart-define=GLYPHS_REMOTE=true, тогда шрифты берутся из интернета
+/// (protomaps basemaps-assets). Нужно только для проверки, где ломаются подписи.
+const bool kGlyphsRemote = bool.fromEnvironment('GLYPHS_REMOTE');
+
 /// Стиль карты региона: подложка PMTiles из APK, иначе пустой фон.
 /// Никаких адресов в интернете: всё из файлов на устройстве.
 Future<OfflineStyle> loadOfflineStyle([Region? region]) async {
@@ -104,7 +108,14 @@ Future<OfflineStyle> loadOfflineStyle([Region? region]) async {
   final file = await ensureRegionPack(r);
   if (file != null) {
     final glyphs = await ensureGlyphs();
-    final tpl = await rootBundle.loadString('assets/map/style_offline.json');
+    var tpl = await rootBundle.loadString('assets/map/style_offline.json');
+    if (kGlyphsRemote) {
+      tpl = tpl
+          .replaceAll('__GLYPHS_URL__/{fontstack}', 'https://protomaps.github.io/basemaps-assets/fonts/{fontstack}')
+          .replaceAll('NotoSansRegular', 'Noto Sans Regular')
+          .replaceAll('NotoSansMedium', 'Noto Sans Medium')
+          .replaceAll('NotoSansItalic', 'Noto Sans Italic');
+    }
     return OfflineStyle(
       fillStyleTemplate(tpl, pmtilesPath: file.path, glyphsDir: glyphs.path),
       hasBasemap: true,

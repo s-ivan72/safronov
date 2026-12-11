@@ -1,67 +1,72 @@
 name: build-tiles
 
-# Ручной запуск: качает дамп Geofabrik, режет три региона, строит тайлы Valhalla
-# и выкладывает их как файл релиза. Занимает долго (десятки минут) и много диска.
+# Ручной запуск: качает дамп Geofabrik, режет 5 регионов (Красноярский край — до 60.6° с. ш.),
+# строит тайлы Valhalla (пеший маршрут) отдельным tar на регион и кладёт их в релиз пакетов.
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Тег релиза с тайлами, например tiles-2026-12'
+        description: 'Тег релиза с пакетами регионов'
         required: true
-        default: 'tiles-latest'
+        default: 'packs-20261211'
 
 permissions:
-  contents: write   # нужно для создания релиза
+  contents: write   # нужно, чтобы создать релиз и загрузить файлы
 
 env:
   VALHALLA_IMAGE: ghcr.io/valhalla/valhalla:3.9.3
+  GH_TOKEN: ${{ github.token }}
 
 jobs:
   tiles:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
+
+      - name: Освободить место на диске
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
 
       - name: Установить osmium-tool
         run: |
           sudo apt-get update
           sudo apt-get install -y osmium-tool
 
+      - name: Скачать образ Valhalla
+        run: docker pull "$VALHALLA_IMAGE"
+
       - name: Скачать дамп Geofabrik
         run: tools/data/10_download.sh
 
-      - name: Вырезать регионы по границам relation
+      - name: Вырезать регионы по границам
         run: tools/data/20_extract_regions.sh
 
-      - name: Туристический слой OSM
-        run: tools/data/30_tourism_layer.sh
-
-      - name: Тайлы Valhalla (Docker)
+      - name: Тайлы Valhalla (Docker), tar на регион
         run: tools/data/40_valhalla_tiles.sh
 
-      - name: Подготовить файлы релиза (лимит 2 ГиБ на файл)
+      - name: Подготовить файлы (лимит 2 ГиБ на файл)
         run: |
           mkdir -p release
-          cd tools/data/work
-          cp valhalla/valhalla_tiles.tar ../../../release/
-          for r in altai krasnoyarsk khakassia; do
-            gzip -k -c "$r-tourism.geojsonseq" > "../../../release/$r-tourism.geojsonseq.gz"
+          for f in tools/data/work/valhalla/valhalla_*.tar; do
+            size=$(stat -c %s "$f")
+            if [ "$size" -gt 2040109465 ]; then
+              echo "::error::$f больше 1.9 ГиБ ($size байт)"; exit 1
+            fi
+            cp "$f" release/
           done
-          cd ../../../release
-          # Если tar больше 1900 МБ, режем на части: склеить cat valhalla_tiles.tar.part-* > valhalla_tiles.tar
-          if [ "$(stat -c %s valhalla_tiles.tar)" -gt 2040109465 ]; then
-            split -b 1900M -d valhalla_tiles.tar valhalla_tiles.tar.part-
-            rm valhalla_tiles.tar
-          fi
-          sha256sum * > SHA256SUMS.txt
+          cd release
+          sha256sum * > valhalla-SHA256SUMS.txt
           ls -la
+          cat valhalla-SHA256SUMS.txt
 
-      - uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ inputs.tag }}
-          name: Тайлы ${{ inputs.tag }}
-          body: |
-            Данные OSM: Geofabrik (siberian-fed-district), (c) участники OpenStreetMap, ODbL.
-            Тайлы Valhalla собраны в образе ${{ env.VALHALLA_IMAGE }}.
-          files: release/*
+      - name: Загрузить в релиз
+        run: |
+          tag="${{ inputs.tag }}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --prerelease --latest=false --target main \
+              --title "Пакеты регионов $tag" \
+              --notes "Данные: (c) участники OpenStreetMap, ODbL (Geofabrik). Маршруты: Valhalla ${VALHALLA_IMAGE##*:}."
+          fi
+          gh release upload "$tag" release/* --clobber
