@@ -8,7 +8,7 @@ import '../../app/regions.dart';
 
 /// Версия встроенных подложек. Увеличить при замене файлов в assets/packs:
 /// тогда при запуске файлы скопируются заново.
-const String kPacksVersion = '2026-12-11b';
+const String kPacksVersion = '2026-12-11c';
 
 /// Шрифты подписей (glyphs PBF) в assets/glyphs/<шрифт>/<диапазон>.pbf.
 const List<String> kGlyphFonts = ['NotoSansRegular', 'NotoSansMedium', 'NotoSansItalic'];

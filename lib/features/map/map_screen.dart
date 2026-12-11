@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math' show Point;
 
+import 'package:flutter/gestures.dart';
+
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:maplibre_gl/maplibre_gl.dart';
@@ -27,7 +29,12 @@ import 'points_layer.dart';
 /// Карта региона: офлайн-подложка (PMTiles из APK), границы охотугодий, лёд и вода,
 /// солонцы, места рыбалки, маршрут Valhalla.
 class MapScreen extends StatefulWidget {
-  const MapScreen({super.key, required this.region, this.focusLat, this.focusLon});
+  const MapScreen({
+    super.key,
+    required this.region,
+    this.focusLat,
+    this.focusLon,
+  });
 
   final Region region;
 
@@ -57,6 +64,11 @@ class _MapScreenState extends State<MapScreen> {
   String _status = '';
   bool _layersReady = false;
 
+  /// Движение указателя: если палец/мышь сдвинулись, удержание не считается «долгим нажатием»
+  /// (в BlueStacks зажатая кнопка мыши при перетаскивании приходит как долгое нажатие).
+  Offset? _downPos;
+  bool _pointerMoved = false;
+
   @override
   void initState() {
     super.initState();
@@ -67,10 +79,12 @@ class _MapScreenState extends State<MapScreen> {
     try {
       Diag.stage('карта: подложка ${widget.region.packFile}, стиль и БД');
       // БД отдельно: если она сломается, карта всё равно покажется.
-      final dbFuture = AppDatabase.open().then<AppDatabase?>((d) => d).catchError((Object e, StackTrace st) {
-        Diag.record('Карта (БД)', e, st);
-        return null;
-      });
+      final dbFuture = AppDatabase.open()
+          .then<AppDatabase?>((d) => d)
+          .catchError((Object e, StackTrace st) {
+            Diag.record('Карта (БД)', e, st);
+            return null;
+          });
       final style = await loadOfflineStyle(widget.region);
       final db = await dbFuture;
       if (!mounted) return;
@@ -81,8 +95,8 @@ class _MapScreenState extends State<MapScreen> {
         _status = !style.hasBasemap
             ? 'Нет офлайн-карты для региона «${widget.region.nameRu}» (${widget.region.packFile}): показан пустой фон'
             : db == null
-                ? 'База данных не открылась: точки не показаны (см. журнал ошибок)'
-                : '';
+            ? 'База данных не открылась: точки не показаны (см. журнал ошибок)'
+            : '';
       });
     } catch (e, st) {
       Diag.record('Карта (init)', e, st);
@@ -110,11 +124,15 @@ class _MapScreenState extends State<MapScreen> {
     final c = _controller;
     final db = _db;
     if (c == null || db == null) return;
-    final grounds = await HuntingGroundRepository(db).byRegion(widget.region.code);
+    final grounds = await HuntingGroundRepository(db)
+        .byRegion(widget.region.code);
     await HuntingGroundsLayer.add(c, grounds);
     final obs = await IceWaterRepository(db).latest();
     await IceWaterLayer.add(c, obs);
-    await c.addGeoJsonSource('route-src', const {'type': 'FeatureCollection', 'features': []});
+    await c.addGeoJsonSource('route-src', const {
+      'type': 'FeatureCollection',
+      'features': [],
+    });
     await c.addLineLayer(
       'route-src',
       'route-line',
@@ -132,7 +150,10 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<List<Map<String, Object?>>> _fishFeatures() async {
     final all = await FishingRepository(_db!).all();
-    return MapLayersState.fishingFilter.apply(all, DateTime.now()).map((s) => s.toFeature()).toList();
+    return MapLayersState.fishingFilter
+        .apply(all, DateTime.now())
+        .map((s) => s.toFeature())
+        .toList();
   }
 
   Future<void> _refreshPoints() async {
@@ -148,23 +169,55 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  void _onFeatureTapped(Point<double> _, LatLng ll, String id, String layerId, Annotation? _) async {
+  void _onFeatureTapped(
+    Point<double> _,
+    LatLng ll,
+    String id,
+    String layerId,
+    Annotation? _,
+  ) async {
     final n = int.tryParse(id) ?? num.tryParse(id)?.toInt();
     final db = _db;
     if (n == null || db == null) return;
     if (_salt.ownsLayer(layerId)) {
       final s = await SaltLickRepository(db).byId(n);
-      if (s != null) await _open(SaltLickEditScreen(existing: s, lat: s.lat, lon: s.lon));
+      if (s != null) {
+        await _open(SaltLickEditScreen(existing: s, lat: s.lat, lon: s.lon));
+      }
     } else if (_fish.ownsLayer(layerId)) {
       final s = await FishingRepository(db).byId(n);
-      if (s != null) await _open(FishingEditScreen(existing: s, lat: s.lat, lon: s.lon));
+      if (s != null) {
+        await _open(FishingEditScreen(existing: s, lat: s.lat, lon: s.lon));
+      }
     }
   }
 
   Future<void> _open(Widget screen) async {
     if (!mounted) return;
-    final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => screen));
+    final changed = await Navigator.of(context)
+        .push<bool>(MaterialPageRoute(builder: (_) => screen));
     if (changed == true) await _refreshPoints();
+  }
+
+  Future<void> _zoom(bool zoomIn) async {
+    final c = _controller;
+    if (c == null) return;
+    try {
+      await c.animateCamera(
+        zoomIn ? CameraUpdate.zoomIn() : CameraUpdate.zoomOut(),
+        duration: const Duration(milliseconds: 250),
+      );
+    } catch (e, st) {
+      Diag.record('Карта (масштаб)', e, st);
+    }
+  }
+
+  void _onPointerSignal(PointerSignalEvent e) {
+    if (e is PointerScrollEvent) {
+      // Колесо мыши: вверх (dy < 0) = приблизить.
+      if (e.scrollDelta.dy.abs() < 0.5) return;
+      _zoom(e.scrollDelta.dy < 0);
+    }
   }
 
   LatLng _center() {
@@ -172,35 +225,84 @@ class _MapScreenState extends State<MapScreen> {
     return pos ?? LatLng(widget.region.centerLat, widget.region.centerLon);
   }
 
-  /// Меню «что поставить в этой точке»: долгое нажатие на карту или кнопка «+» (центр карты).
+  /// Меню «что поставить в этой точке»: долгое нажатие на карту или кнопка «Точка» (центр карты).
+  /// Компактное: одна строка кнопок внизу, закрывается тапом мимо или свайпом вниз.
   Future<void> _pointMenu(LatLng p, {required bool withRoute}) async {
+    Widget btn(
+      BuildContext ctx,
+      IconData icon,
+      Color color,
+      String text,
+      String value,
+    ) => Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: FilledButton.tonalIcon(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size.fromHeight(56),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+          ),
+          onPressed: () => Navigator.pop(ctx, value),
+          icon: Icon(icon, color: color, size: 26),
+          label: Text(
+            text,
+            style: const TextStyle(fontSize: 15),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ),
+    );
     final choice = await showModalBottomSheet<String>(
       context: context,
+      isDismissible: true,
+      enableDrag: true,
+      barrierColor: const Color(0x22000000),
       builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(
-            title: Text('Точка ${p.latitude.toStringAsFixed(5)}, ${p.longitude.toStringAsFixed(5)}'),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${p.latitude.toStringAsFixed(5)}, ${p.longitude.toStringAsFixed(5)}',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  btn(
+                    ctx,
+                    Icons.place,
+                    const Color(0xFF8D6E63),
+                    'Солонец',
+                    'salt',
+                  ),
+                  btn(
+                    ctx,
+                    Icons.set_meal,
+                    const Color(0xFF1565C0),
+                    'Рыбалка',
+                    'fish',
+                  ),
+                  if (withRoute)
+                    btn(
+                      ctx,
+                      Icons.alt_route,
+                      const Color(0xFFD32F2F),
+                      'Маршрут',
+                      'route',
+                    ),
+                  IconButton(
+                    tooltip: 'Закрыть',
+                    iconSize: 30,
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+            ],
           ),
-          ListTile(
-            minVerticalPadding: 16,
-            leading: const Icon(Icons.place, color: Color(0xFF8D6E63), size: 32),
-            title: const Text('Солонец здесь', style: TextStyle(fontSize: 18)),
-            onTap: () => Navigator.pop(ctx, 'salt'),
-          ),
-          ListTile(
-            minVerticalPadding: 16,
-            leading: const Icon(Icons.set_meal, color: Color(0xFF1565C0), size: 32),
-            title: const Text('Место рыбалки здесь', style: TextStyle(fontSize: 18)),
-            onTap: () => Navigator.pop(ctx, 'fish'),
-          ),
-          if (withRoute)
-            ListTile(
-              minVerticalPadding: 16,
-              leading: const Icon(Icons.alt_route, size: 32),
-              title: const Text('Маршрут сюда', style: TextStyle(fontSize: 18)),
-              onTap: () => Navigator.pop(ctx, 'route'),
-            ),
-        ]),
+        ),
       ),
     );
     switch (choice) {
@@ -213,34 +315,55 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  Future<void> _onLongClick(Point<double> _, LatLng point) => _pointMenu(point, withRoute: true);
+  Future<void> _onLongClick(Point<double> _, LatLng point) async {
+    if (_pointerMoved) return; // это было перетаскивание, а не долгое нажатие
+    await _pointMenu(point, withRoute: true);
+  }
 
   Future<void> _layersMenu() async {
     await showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => SafeArea(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            SwitchListTile(
-              title: const Text('Солонцы', style: TextStyle(fontSize: 18)),
-              value: MapLayersState.saltLicks,
-              onChanged: (v) => setLocal(() => MapLayersState.saltLicks = v),
-            ),
-            SwitchListTile(
-              title: const Text('Места рыбалки', style: TextStyle(fontSize: 18)),
-              value: MapLayersState.fishing,
-              onChanged: (v) => setLocal(() => MapLayersState.fishing = v),
-            ),
-            ListTile(
-              leading: const Icon(Icons.filter_alt),
-              title: const Text('Фильтр рыбалки (сезон, рыба)', style: TextStyle(fontSize: 18)),
-              subtitle: Text(MapLayersState.fishingFilter.onlyCurrentSeason ? 'Только текущий сезон' : 'Все сезоны'),
-              onTap: () async {
-                final f = await showFishingFilter(ctx, MapLayersState.fishingFilter);
-                if (f != null) setLocal(() => MapLayersState.fishingFilter = f);
-              },
-            ),
-          ]),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SwitchListTile(
+                title: const Text('Солонцы', style: TextStyle(fontSize: 18)),
+                value: MapLayersState.saltLicks,
+                onChanged: (v) => setLocal(() => MapLayersState.saltLicks = v),
+              ),
+              SwitchListTile(
+                title: const Text(
+                  'Места рыбалки',
+                  style: TextStyle(fontSize: 18),
+                ),
+                value: MapLayersState.fishing,
+                onChanged: (v) => setLocal(() => MapLayersState.fishing = v),
+              ),
+              ListTile(
+                leading: const Icon(Icons.filter_alt),
+                title: const Text(
+                  'Фильтр рыбалки (сезон, рыба)',
+                  style: TextStyle(fontSize: 18),
+                ),
+                subtitle: Text(
+                  MapLayersState.fishingFilter.onlyCurrentSeason
+                      ? 'Только текущий сезон'
+                      : 'Все сезоны',
+                ),
+                onTap: () async {
+                  final f = await showFishingFilter(
+                    ctx,
+                    MapLayersState.fishingFilter,
+                  );
+                  if (f != null) {
+                    setLocal(() => MapLayersState.fishingFilter = f);
+                  }
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -257,7 +380,10 @@ class _MapScreenState extends State<MapScreen> {
     ) as Map<String, dynamic>;
     final repo = HuntingGroundRepository(db);
     await repo.importFeatureCollection(widget.region.code, fc);
-    await HuntingGroundsLayer.update(c, await repo.byRegion(widget.region.code));
+    await HuntingGroundsLayer.update(
+      c,
+      await repo.byRegion(widget.region.code),
+    );
   }
 
   /// Маршрут: старт пока центр региона (TODO: текущее местоположение после кнопки «Поехали»).
@@ -268,7 +394,9 @@ class _MapScreenState extends State<MapScreen> {
       if (!_valhalla.isReady) {
         final tar = await valhallaTilesFile();
         if (!await tar.exists()) {
-          setState(() => _status = 'Нет тайлов маршрутов: packs/valhalla_tiles.tar');
+          setState(
+            () => _status = 'Нет тайлов маршрутов: packs/valhalla_tiles.tar',
+          );
           return;
         }
         await _valhalla.init(tar.path);
@@ -288,7 +416,9 @@ class _MapScreenState extends State<MapScreen> {
 
   void _switchRegion(Region r) {
     if (r.code == widget.region.code) return;
-    Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => MapScreen(region: r)));
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(builder: (_) => MapScreen(region: r)),
+    );
   }
 
   @override
@@ -306,57 +436,131 @@ class _MapScreenState extends State<MapScreen> {
       appBar: AppBar(
         title: Text(widget.region.nameRu, style: const TextStyle(fontSize: 16)),
         actions: [
-          if (kDebugMode) TextButton(onPressed: _importDemo, child: const Text('Демо')),
+          if (kDebugMode)
+            TextButton(onPressed: _importDemo, child: const Text('Демо')),
           PopupMenuButton<Region>(
             tooltip: 'Регион',
             icon: const Icon(Icons.public),
             onSelected: _switchRegion,
             itemBuilder: (_) => [
-              for (final r in kRegions) PopupMenuItem(value: r, child: Text(r.nameRu)),
+              for (final r in kRegions)
+                PopupMenuItem(value: r, child: Text(r.nameRu)),
             ],
           ),
-          IconButton(tooltip: 'Слои', icon: const Icon(Icons.layers), onPressed: _layersMenu),
+          IconButton(
+            tooltip: 'Слои',
+            icon: const Icon(Icons.layers),
+            onPressed: _layersMenu,
+          ),
         ],
       ),
       floatingActionButton: style == null
           ? null
-          : FloatingActionButton.large(
-              tooltip: 'Поставить точку в центре карты',
+          : FloatingActionButton.extended(
+              heroTag: 'add-point',
+              tooltip: 'Поставить точку в центре карты (под перекрестием)',
               onPressed: () => _pointMenu(_center(), withRoute: false),
-              child: const Icon(Icons.add, size: 40),
+              icon: const Icon(Icons.add_location_alt, size: 28),
+              label: const Text('Точка', style: TextStyle(fontSize: 18)),
             ),
       body: style == null
           ? Center(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const CircularProgressIndicator(),
-                const SizedBox(height: 16),
-                Text(_status.isEmpty ? 'Готовлю офлайн-карту…\n(первый раз дольше: файл копируется)' : _status,
-                    textAlign: TextAlign.center),
-              ]),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 16),
+                  Text(
+                    _status.isEmpty
+                        ? 'Готовлю офлайн-карту…\n(первый раз дольше: файл копируется)'
+                        : _status,
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
             )
           : Stack(
               children: [
-                MapLibreMap(
-                  styleString: style.json,
-                  initialCameraPosition: CameraPosition(
-                    target: focus
-                        ? LatLng(widget.focusLat!, widget.focusLon!)
-                        : LatLng(widget.region.centerLat, widget.region.centerLon),
-                    zoom: focus ? 13 : widget.region.zoom,
+                Positioned.fill(
+                  child: Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerSignal: _onPointerSignal,
+                    onPointerDown: (e) {
+                      _downPos = e.position;
+                      _pointerMoved = false;
+                    },
+                    onPointerMove: (e) {
+                      final d = _downPos;
+                      if (d != null && (e.position - d).distance > 12) {
+                        _pointerMoved = true;
+                      }
+                    },
+                    onPointerPanZoomStart: (_) => _pointerMoved = true,
+                    child: MapLibreMap(
+                      styleString: style.json,
+                      initialCameraPosition: CameraPosition(
+                        target: focus
+                            ? LatLng(widget.focusLat!, widget.focusLon!)
+                            : LatLng(
+                                widget.region.centerLat,
+                                widget.region.centerLon,
+                              ),
+                        zoom: focus ? 13 : widget.region.zoom,
+                      ),
+                      minMaxZoomPreference: const MinMaxZoomPreference(3, 17),
+                      onMapCreated: _onMapCreated,
+                      onStyleLoadedCallback: _onStyleLoaded,
+                      onMapLongClick: _onLongClick,
+                    ),
                   ),
-                  minMaxZoomPreference: const MinMaxZoomPreference(3, 17),
-                  onMapCreated: _onMapCreated,
-                  onStyleLoadedCallback: _onStyleLoaded,
-                  onMapLongClick: _onLongClick,
                 ),
-                // Перекрестие: куда встанет точка по кнопке «+».
-                const IgnorePointer(child: Center(child: Icon(Icons.add, size: 28, color: Color(0xAA000000)))),
+                // Кнопки масштаба в правом верхнем углу карты.
+                Positioned(
+                  top: 12,
+                  right: 12,
+                  child: Material(
+                    elevation: 4,
+                    borderRadius: BorderRadius.circular(12),
+                    color: Theme.of(context).colorScheme.surface,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Приблизить',
+                          iconSize: 36,
+                          padding: const EdgeInsets.all(12),
+                          icon: const Icon(Icons.add),
+                          onPressed: () => _zoom(true),
+                        ),
+                        const SizedBox(width: 48, child: Divider(height: 1)),
+                        IconButton(
+                          tooltip: 'Отдалить',
+                          iconSize: 36,
+                          padding: const EdgeInsets.all(12),
+                          icon: const Icon(Icons.remove),
+                          onPressed: () => _zoom(false),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                // Перекрестие: куда встанет точка по кнопке «Точка».
+                const IgnorePointer(
+                  child: Center(
+                    child: Icon(Icons.add, size: 28, color: Color(0xAA000000)),
+                  ),
+                ),
                 if (_status.isNotEmpty)
                   Positioned(
                     left: 8,
                     right: 96,
                     bottom: 8,
-                    child: Card(child: Padding(padding: const EdgeInsets.all(8), child: Text(_status))),
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Text(_status),
+                      ),
+                    ),
                   ),
               ],
             ),
