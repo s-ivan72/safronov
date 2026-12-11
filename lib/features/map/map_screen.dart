@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show Point;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 
@@ -293,8 +295,9 @@ class _MapScreenState extends State<MapScreen> {
     await _fish.add(c, await _fishFeatures());
     await _salt.setVisible(c, MapLayersState.saltLicks);
     await _fish.setVisible(c, MapLayersState.fishing);
-    await _huts.add(c, _hutFeatures());
-    await _myHuts.add(c, await _myHutFeatures());
+    await _addHutIcons(c);
+    await _huts.add(c, _hutFeatures(), icon: 'hut-osm');
+    await _myHuts.add(c, await _myHutFeatures(), icon: 'hut-my');
     await _huts.setVisible(c, MapLayersState.huts);
     await _myHuts.setVisible(c, MapLayersState.huts);
     await c.addGeoJsonSource('search-src', _pointFc(null));
@@ -316,6 +319,35 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   bool _routedToFocus = false;
+
+  /// Значок избушки (домик) для карты: рисуем PNG из Material-иконки.
+  static Future<Uint8List> _iconPng(IconData icon, Color bg) async {
+    const size = 56.0;
+    final rec = ui.PictureRecorder();
+    final canvas = Canvas(rec);
+    canvas.drawCircle(const Offset(size / 2, size / 2), size / 2, Paint()..color = const Color(0xFFFFFFFF));
+    canvas.drawCircle(const Offset(size / 2, size / 2), size / 2 - 4, Paint()..color = bg);
+    final tp = TextPainter(textDirection: TextDirection.ltr)
+      ..text = TextSpan(
+        text: String.fromCharCode(icon.codePoint),
+        style: TextStyle(fontSize: 34, fontFamily: icon.fontFamily, package: icon.fontPackage,
+            color: const Color(0xFFFFFFFF)),
+      )
+      ..layout();
+    tp.paint(canvas, Offset((size - tp.width) / 2, (size - tp.height) / 2));
+    final img = await rec.endRecording().toImage(size.toInt(), size.toInt());
+    final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
+    return bytes!.buffer.asUint8List();
+  }
+
+  Future<void> _addHutIcons(MapLibreMapController c) async {
+    try {
+      await c.addImage('hut-osm', await _iconPng(Icons.cabin, const Color(0xFF5D4037)));
+      await c.addImage('hut-my', await _iconPng(Icons.cabin, const Color(0xFFE65100)));
+    } catch (e, st) {
+      Diag.record('Карта (значки избушек)', e, st);
+    }
+  }
 
   List<Map<String, Object?>> _hutFeatures() => [
     for (var i = 0; i < _osmHuts.length; i++)
@@ -356,7 +388,7 @@ class _MapScreenState extends State<MapScreen> {
               Text(h.name.isEmpty ? 'Избушка без названия' : h.name,
                   style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
               const SizedBox(height: 6),
-              Text(kKindRu[h.kind] ?? h.kind, style: const TextStyle(fontSize: 17)),
+              Text(h.kindRu, style: const TextStyle(fontSize: 17)),
               Text(
                 h.nearRiver
                     ? 'У реки${h.riverDistM != null ? ' (~${h.riverDistM} м до воды)' : ''}'

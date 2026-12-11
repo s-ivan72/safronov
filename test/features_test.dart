@@ -294,6 +294,7 @@ void main() {
       expect(searchNames(all, 'пит').first.name, 'Питерка');
       expect(searchNames(all, 'пит').length, 3);
       expect(searchNames(all, 'озерное').single.name, 'Озёрное');
+      expect(searchNames(all, 'bolshoi pit').first.name, 'Большой Пит');
       expect(searchNames(all, ''), isEmpty);
       final d = RegionData.parse('{"names":[["Абакан","river",53.7,91.4]],"huts":[{"name":"Приют","kind":"alpine_hut","lat":51.4,"lon":86.8,"near_river":true,"river_dist_m":96}]}');
       expect(d.names.single.kindRu, 'река');

@@ -14,7 +14,7 @@ class NamedPlace {
   final double lat;
   final double lon;
 
-  String get kindRu => kKindRu[kind] ?? kind;
+  String get kindRu => kindRuOf(kind);
 }
 
 /// Избушка из OSM (пакет «Подписи и данные»).
@@ -27,16 +27,37 @@ class Hut {
   final double lon;
   final bool nearRiver;
   final int? riverDistM;
+
+  /// Тип по-русски. Для найденных по названию: зимовье / кордон / приют, если это есть в названии.
+  String get kindRu {
+    final n = name.toLowerCase();
+    if (kind.startsWith('named_match') || kind == 'wilderness_hut' || kind == 'building_hut') {
+      if (n.contains('зимов')) return 'зимовье';
+      if (n.contains('кордон')) return 'кордон';
+      if (n.contains('приют')) return 'приют';
+      if (kind.startsWith('named_match')) return 'избушка';
+    }
+    return kindRuOf(kind);
+  }
 }
 
 const Map<String, String> kKindRu = {
   'city': 'город', 'town': 'город', 'village': 'село', 'hamlet': 'деревня', 'locality': 'урочище',
   'isolated_dwelling': 'хутор/заимка', 'river': 'река', 'stream': 'ручей', 'canal': 'канал',
   'lake': 'озеро', 'reservoir': 'водохранилище', 'pond': 'пруд', 'oxbow': 'старица',
-  'peak': 'вершина', 'spring': 'родник', 'volcano': 'вулкан', 'ridge': 'хребет', 'valley': 'долина',
-  'bay': 'залив', 'wilderness_hut': 'избушка', 'alpine_hut': 'приют', 'hut': 'избушка',
-  'shelter': 'укрытие',
+  'peak': 'гора', 'spring': 'родник', 'volcano': 'вулкан', 'ridge': 'хребет', 'valley': 'долина',
+  'bay': 'залив', 'wilderness_hut': 'избушка', 'alpine_hut': 'горный приют', 'hut': 'избушка',
+  'shelter': 'приют (укрытие)', 'building_hut': 'избушка', 'cabin': 'домик', 'basic_hut': 'избушка',
+  'hunting_lodge': 'охотничий домик', 'lean_to': 'навес', 'building_cabin': 'домик',
+  'hunting_stand': 'охотничья вышка', 'named_match': 'избушка',
 };
+
+/// Тип по-русски; составные типы вида «shelter:lean_to» — по последней, затем первой части.
+String kindRuOf(String k) {
+  if (kKindRu[k] != null) return kKindRu[k]!;
+  final parts = k.split(':');
+  return kKindRu[parts.last] ?? kKindRu[parts.first] ?? k;
+}
 
 class RegionData {
   RegionData(this.names, this.huts);
@@ -81,8 +102,23 @@ class RegionData {
   static void invalidate() => _cache.clear();
 }
 
-/// Нормализация для поиска: регистр, ё -> е, лишние пробелы.
-String normName(String s) => s.toLowerCase().replaceAll('ё', 'е').replaceAll(RegExp(r'\s+'), ' ').trim();
+const Map<String, String> _tr = {
+  'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ж': 'zh', 'з': 'z', 'и': 'i',
+  'й': 'i', 'к': 'k', 'л': 'l', 'м': 'm', 'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's',
+  'т': 't', 'у': 'u', 'ф': 'f', 'х': 'kh', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh', 'щ': 'sch',
+  'ъ': '', 'ы': 'y', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya',
+};
+
+/// Нормализация для поиска: регистр, ё -> е, кириллица -> латиница (можно искать и латиницей:
+/// «bolshoi pit»), лишние пробелы.
+String normName(String s) {
+  final l = s.toLowerCase().replaceAll('ё', 'е');
+  final b = StringBuffer();
+  for (final ch in l.split('')) {
+    b.write(_tr[ch] ?? ch);
+  }
+  return b.toString().replaceAll('j', 'i').replaceAll(RegExp(r'\s+'), ' ').trim();
+}
 
 /// Поиск по названию: сначала совпадения с начала названия, потом с начала слова, потом внутри.
 List<NamedPlace> searchNames(List<NamedPlace> all, String query, {int limit = 100}) {
@@ -99,6 +135,13 @@ List<NamedPlace> searchNames(List<NamedPlace> all, String query, {int limit = 10
       c.add(n);
     }
   }
-  int byLen(NamedPlace x, NamedPlace y) => x.name.length.compareTo(y.name.length);
+  // Сначала города и сёла, потом реки и озёра, потом остальное; внутри — короче выше.
+  const pr = {'city': 0, 'town': 1, 'village': 2, 'river': 3, 'lake': 4, 'reservoir': 4, 'hamlet': 5,
+      'stream': 6, 'peak': 7};
+  int byLen(NamedPlace x, NamedPlace y) {
+    final c = x.name.length.compareTo(y.name.length);
+    if (c != 0) return c;
+    return (pr[x.kind] ?? 9).compareTo(pr[y.kind] ?? 9);
+  }
   return [...(a..sort(byLen)), ...(b..sort(byLen)), ...(c..sort(byLen))].take(limit).toList();
 }

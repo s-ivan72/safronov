@@ -69,7 +69,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     for (final n in _found)
                       ListTile(
                         title: Text(n.name, style: const TextStyle(fontSize: 18)),
-                        subtitle: Text('${n.kindRu} · ${n.lat.toStringAsFixed(4)}, ${n.lon.toStringAsFixed(4)}'),
+                        subtitle: Text('${n.kindRu} · ${widget.region.nameRu} · ${n.lat.toStringAsFixed(3)}, ${n.lon.toStringAsFixed(3)}'),
                         onTap: () => Navigator.pop(context, n),
                       ),
                   ],

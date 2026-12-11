@@ -34,6 +34,7 @@ def main(seq, bdir, huts_path, outdir, version):
         bounds[r] = prep(unary_union([shape(f.get("geometry", f)) for f in feats]))
     points = collections.defaultdict(list)       # region -> [name, kind, lat, lon]
     lines = collections.defaultdict(list)        # (name, kind) -> [LineString]
+    river_geoms = collections.defaultdict(list)  # name -> линии рек с этим именем
     for line in open(seq):
         line = line.strip().lstrip("\x1e")
         if not line: continue
@@ -41,6 +42,8 @@ def main(seq, bdir, huts_path, outdir, version):
         p = f["properties"]
         name = p.get("name:ru") or p.get("name")
         if not name: continue
+        if p.get("natural") == "water" and p.get("water") in ("river", "stream", "canal", "riverbank"):
+            continue  # площадь русла: реку уже даёт линия waterway
         k = kind_of(p)
         g = shape(f["geometry"])
         if k in ("river", "stream", "canal") and g.geom_type in ("LineString", "MultiLineString"):
@@ -61,21 +64,40 @@ def main(seq, bdir, huts_path, outdir, version):
             except ValueError:
                 merged = u
         parts = [g for g in getattr(merged, "geoms", [merged]) if g.geom_type == "LineString"]
-        # Части ближе 1 км друг к другу считаем одной рекой.
-        clusters = []
-        for part in sorted(parts, key=lambda x: -x.length):
-            for c in clusters:
-                if c[0].distance(part) < 0.01:
-                    c.append(part); break
-            else:
-                clusters.append([part])
-        for c in clusters:
-            longest = c[0]
+        # Части ближе ~5 км друг к другу (цепочкой) считаем одной рекой.
+        n = len(parts)
+        parent = list(range(n))
+        def find(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]; i = parent[i]
+            return i
+        tree = STRtree(parts)
+        for i, part in enumerate(parts):
+            for j in tree.query(part.buffer(0.05)):
+                j = int(j)
+                if j != i and part.distance(parts[j]) < 0.05:
+                    parent[find(i)] = find(j)
+        groups = collections.defaultdict(list)
+        for i in range(n):
+            groups[find(i)].append(parts[i])
+        river_geoms[name].extend(parts)
+        for c in groups.values():
+            longest = max(c, key=lambda x: x.length)
             pt = longest.interpolate(0.5, normalized=True)
             for r in REGIONS:
                 if bounds[r].contains(pt):
                     points[r].append([name, k, round(pt.y, 5), round(pt.x, 5)])
                     break
+    # Озёра-«протоки» с именем реки рядом с ней (части русла в OSM) — не нужны в поиске.
+    for r in REGIONS:
+        keep = []
+        for x in points[r]:
+            if x[1] in ("lake", "oxbow") and x[0] in river_geoms:
+                pt = Point(x[3], x[2])
+                if any(g.distance(pt) < 0.03 for g in river_geoms[x[0]]):
+                    continue
+            keep.append(x)
+        points[r] = keep
     huts = collections.defaultdict(list)
     for f in json.load(open(huts_path))["features"]:
         p = f["properties"]; lon, lat = f["geometry"]["coordinates"]
