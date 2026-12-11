@@ -10,6 +10,7 @@ import '../features/reminders/reminders_screen.dart';
 import '../features/salt_licks/salt_licks_screen.dart';
 import '../features/track/track_screen.dart';
 import '../features/wind/wind_screen.dart';
+import '../core/diag/diag.dart';
 import 'regions.dart';
 
 /// Главный экран: выбор региона и список функций (десять фишек из плана).
@@ -33,7 +34,14 @@ class _HomeScreenState extends State<HomeScreen> {
       _Item(
         'Карта и границы охотугодий',
         'Фишка 1 (рабочий минимум)',
-        () => _open(MapScreen(region: _region)),
+        () {
+          if (Diag.safeMode) {
+            _open(_SafeModeStub(title: _region.nameRu));
+          } else {
+            Diag.stage('открытие карты (MapLibre)');
+            _open(MapScreen(region: _region));
+          }
+        },
       ),
       _Item(
         'Лёд и уровень воды',
@@ -97,6 +105,14 @@ class _HomeScreenState extends State<HomeScreen> {
               onChanged: (r) => setState(() => _region = r ?? _region),
             ),
           ),
+          SwitchListTile(
+            title: const Text('Безопасный режим (без карты)'),
+            subtitle: const Text(
+              'Включите, если карта роняет приложение: пункт «Карта» не запустит MapLibre',
+            ),
+            value: Diag.safeMode,
+            onChanged: (v) => setState(() => Diag.setSafeMode(v)),
+          ),
           for (final i in items)
             ListTile(
               title: Text(i.title),
@@ -115,4 +131,25 @@ class _Item {
   final String title;
   final String subtitle;
   final VoidCallback onTap;
+}
+
+class _SafeModeStub extends StatelessWidget {
+  const _SafeModeStub({required this.title});
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Безопасный режим: карта отключена.\nВыключите переключатель на главном экране, чтобы открыть карту.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ),
+    );
+  }
 }

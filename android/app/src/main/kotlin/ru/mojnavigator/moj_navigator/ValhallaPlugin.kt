@@ -58,14 +58,21 @@ class ValhallaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                         val json = engine.routeRaw(request)
                         reply { result.success(json) }
                     }
+                    "selfTest" -> {
+                        // Только проверка: нативная библиотека Valhalla загружается без падения.
+                        System.loadLibrary("valhalla-wrapper")
+                        reply { result.success(null) }
+                    }
                     "close" -> {
                         closeEngine()
                         reply { result.success(null) }
                     }
                     else -> reply { result.notImplemented() }
                 }
-            } catch (e: Exception) {
-                reply { result.error("VALHALLA_ERROR", e.message, null) }
+            } catch (e: Throwable) {
+                // Throwable, а не Exception: UnsatisfiedLinkError и OutOfMemoryError иначе роняют приложение.
+                val trace = android.util.Log.getStackTraceString(e)
+                reply { result.error("VALHALLA_ERROR", "${e.javaClass.name}: ${e.message}", trace) }
             }
         }
     }

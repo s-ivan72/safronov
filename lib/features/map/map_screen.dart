@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/regions.dart';
 import '../../core/db/app_database.dart';
+import '../../core/diag/diag.dart';
 import '../hunting_grounds/hunting_ground_repository.dart';
 import '../hunting_grounds/hunting_grounds_layer.dart';
 import '../ice_water/ice_water_layer.dart';
@@ -41,17 +42,35 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _init() async {
-    final style = await loadOfflineStyle();
-    final db = await AppDatabase.open();
-    if (!mounted) return;
-    setState(() {
-      _style = style;
-      _db = db;
-      _status = style.hasBasemap ? '' : 'Офлайн-карта (packs/basemap.pmtiles) не найдена: показан пустой фон';
-    });
+    try {
+      Diag.stage('карта: загрузка стиля и БД');
+      final style = await loadOfflineStyle();
+      final db = await AppDatabase.open();
+      if (!mounted) return;
+      Diag.stage('карта: создание виджета MapLibre');
+      setState(() {
+        _style = style;
+        _db = db;
+        _status = style.hasBasemap ? '' : 'Офлайн-карта (packs/basemap.pmtiles) не найдена: показан пустой фон';
+      });
+    } catch (e, st) {
+      Diag.record('Карта (init)', e, st);
+      if (mounted) setState(() => _status = 'Ошибка карты: $e');
+    }
   }
 
   Future<void> _onStyleLoaded() async {
+    try {
+      Diag.stage('карта: стиль загружен, добавляю слои');
+      await _addLayers();
+      Diag.stage('карта: готова');
+    } catch (e, st) {
+      Diag.record('Карта (слои)', e, st);
+      if (mounted) setState(() => _status = 'Ошибка слоёв карты: $e');
+    }
+  }
+
+  Future<void> _addLayers() async {
     final c = _controller;
     final db = _db;
     if (c == null || db == null) return;
