@@ -183,6 +183,24 @@ class _MapScreenState extends State<MapScreen> {
     _setStatus('Вы здесь: ${ll.latitude.toStringAsFixed(5)}, ${ll.longitude.toStringAsFixed(5)}');
   }
 
+  /// Показать весь маршрут на экране.
+  Future<void> _fitRoute(List<LatLng> pts) async {
+    if (pts.length < 2) return;
+    var s = 90.0, w = 180.0, n = -90.0, e = -180.0;
+    for (final p in pts) {
+      s = p.latitude < s ? p.latitude : s;
+      n = p.latitude > n ? p.latitude : n;
+      w = p.longitude < w ? p.longitude : w;
+      e = p.longitude > e ? p.longitude : e;
+    }
+    try {
+      await _controller?.animateCamera(CameraUpdate.newLatLngBounds(
+        LatLngBounds(southwest: LatLng(s, w), northeast: LatLng(n, e)),
+        left: 60, right: 60, top: 160, bottom: 200,
+      ));
+    } catch (_) {}
+  }
+
   Future<void> _setMark() async {
     final ll = await _locate();
     if (ll == null) return;
@@ -452,7 +470,7 @@ class _MapScreenState extends State<MapScreen> {
       _setStatus('Спутник для области скачан ($got новых снимков). Приблизьте карту.');
       await _setMode(MapLayersState.mode);
     } catch (e) {
-      _setStatus('Не удалось скачать спутник: $e');
+      _setStatus(e is StateError ? e.message : 'Не удалось скачать спутник: $e');
     }
   }
 
@@ -563,10 +581,14 @@ class _MapScreenState extends State<MapScreen> {
           ),
           onPressed: () => Navigator.pop(ctx, value),
           icon: Icon(icon, color: color, size: 26),
-          label: Text(
-            text,
-            style: const TextStyle(fontSize: 15),
-            textAlign: TextAlign.center,
+          label: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              text,
+              style: const TextStyle(fontSize: 15),
+              textAlign: TextAlign.center,
+              softWrap: text.contains(' '),
+            ),
           ),
         ),
       ),
@@ -771,6 +793,7 @@ class _MapScreenState extends State<MapScreen> {
           costing: 'pedestrian',
         );
         await c.setGeoJsonSource('route-src', r.toGeoJson());
+        await _fitRoute([for (final pt in r.shape) LatLng(pt[1], pt[0])]);
         _setStatus(
           'Пешком: ${r.lengthKm.toStringAsFixed(1).replaceAll('.', ',')} км, ~${durationRu(r.timeSeconds)}\n$straight',
         );
@@ -796,6 +819,7 @@ class _MapScreenState extends State<MapScreen> {
         },
       ],
     });
+    await _fitRoute([start, dest]);
     _setStatus('$straight\n(маршрут по дорогам не построен: $why)');
   }
 
