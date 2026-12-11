@@ -17,7 +17,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 2;
+  static const int schemaVersion = 3;
 
   static AppDatabase? _instance;
 
@@ -51,9 +51,11 @@ class AppDatabase {
         onCreate: (db, v) async {
           await createV1(db, await loadSchema());
           if (v >= 2) await migrateToV2(db);
+          if (v >= 3) await migrateToV3(db);
         },
         onUpgrade: (db, oldV, newV) async {
           if (oldV < 2 && newV >= 2) await migrateToV2(db);
+          if (oldV < 3 && newV >= 3) await migrateToV3(db);
         },
       ),
     );
@@ -125,6 +127,31 @@ class AppDatabase {
     }
     await db.execute(
       "INSERT OR REPLACE INTO data_meta(key, value) VALUES ('schema_version', '2')",
+    );
+  }
+
+  /// Миграция 2 -> 3: «Мои места» (избранное) и избушки, добавленные пользователем.
+  /// user_huts.sync_status = 'pending': сервер синхронизации будет в v0.3.0.
+  static Future<void> migrateToV3(DatabaseExecutor db) async {
+    final cols = (await db.rawQuery('PRAGMA table_info(fishing_spots)'))
+        .map((r) => r['name'] as String)
+        .toSet();
+    if (!cols.contains('favorite')) {
+      await db.execute('ALTER TABLE fishing_spots ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0');
+    }
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS user_huts (
+        id          INTEGER PRIMARY KEY,
+        name        TEXT NOT NULL,
+        note        TEXT,
+        lat         REAL NOT NULL,
+        lon         REAL NOT NULL,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT,
+        sync_status TEXT NOT NULL DEFAULT 'pending'
+      )''');
+    await db.execute(
+      "INSERT OR REPLACE INTO data_meta(key, value) VALUES ('schema_version', '3')",
     );
   }
 

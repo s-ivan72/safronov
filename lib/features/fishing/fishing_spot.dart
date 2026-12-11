@@ -11,6 +11,8 @@ class FishingSpot {
     required this.lon,
     this.species = const [],
     this.seasons = const {},
+    this.waterBody,
+    this.favorite = false,
   });
 
   final int? id;
@@ -20,6 +22,34 @@ class FishingSpot {
   final double lon;
   final List<String> species;
   final Set<Season> seasons;
+
+  /// Река или водоём (для сортировки в «Моих местах»).
+  final String? waterBody;
+
+  /// В «Моих местах» (звёздочка). Личное, никуда не отправляется.
+  final bool favorite;
+
+  FishingSpot copyWith({bool? favorite}) => FishingSpot(
+    id: id, name: name, note: note, lat: lat, lon: lon, species: species, seasons: seasons,
+    waterBody: waterBody, favorite: favorite ?? this.favorite,
+  );
+
+  Map<String, Object?> toJson() => {
+    'name': name, 'note': note, 'lat': lat, 'lon': lon, 'species': species,
+    'seasons': Season.values.where(seasons.contains).map((s) => s.code).toList(),
+    'water_body': waterBody, 'favorite': favorite,
+  };
+
+  static FishingSpot fromJson(Map<String, dynamic> j) => FishingSpot(
+    name: '${j['name'] ?? ''}',
+    note: j['note'] as String?,
+    lat: (j['lat'] as num).toDouble(),
+    lon: (j['lon'] as num).toDouble(),
+    species: [for (final x in (j['species'] as List? ?? const [])) '$x'],
+    seasons: {for (final x in (j['seasons'] as List? ?? const [])) ?Season.byCode('$x')},
+    waterBody: j['water_body'] as String?,
+    favorite: j['favorite'] == true,
+  );
 
   bool get allYear => seasons.isEmpty;
 
@@ -37,6 +67,8 @@ class FishingSpot {
     lon: (r['lon'] as num).toDouble(),
     species: _split(r['species']),
     seasons: _split(r['seasons']).map(Season.byCode).whereType<Season>().toSet(),
+    waterBody: r['water_body'] as String?,
+    favorite: (r['favorite'] as int? ?? 0) == 1,
   );
 
   /// Поля для БД (без id и дат).
@@ -51,6 +83,8 @@ class FishingSpot {
       'species': species.join(','),
       'seasons': ordered.map((s) => s.code).join(','),
       'season_months': months.join(','),
+      'water_body': waterBody,
+      'favorite': favorite ? 1 : 0,
     };
   }
 

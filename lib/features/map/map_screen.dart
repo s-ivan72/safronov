@@ -24,7 +24,12 @@ import '../hunting_grounds/hunting_ground_repository.dart';
 import '../hunting_grounds/hunting_grounds_layer.dart';
 import '../ice_water/ice_water_layer.dart';
 import '../ice_water/ice_water_repository.dart';
+import '../huts/hut_edit_screen.dart';
+import '../huts/user_hut.dart';
+import '../packs/region_data.dart';
 import '../packs/region_manager_screen.dart';
+import '../search/search_screen.dart';
+import 'sat_area.dart';
 import '../routing/route_result.dart';
 import '../routing/valhalla_service.dart';
 import '../salt_licks/salt_lick_edit_screen.dart';
@@ -40,7 +45,11 @@ class MapScreen extends StatefulWidget {
     required this.region,
     this.focusLat,
     this.focusLon,
+    this.routeToFocus = false,
   });
+
+  /// Сразу построить маршрут от «Где я» до точки focusLat/focusLon («Маршрут сюда» из «Моих мест»).
+  final bool routeToFocus;
 
   final Region region;
 
@@ -57,11 +66,16 @@ class MapLayersState {
   static bool saltLicks = true;
   static bool fishing = true;
   static FishingFilter fishingFilter = const FishingFilter();
+  static bool huts = true;
+  static MapMode mode = MapMode.hybrid;
 }
 
 class _MapScreenState extends State<MapScreen> {
   static const _salt = PointsLayer(prefix: 'salt', color: '#8D6E63');
   static const _fish = PointsLayer(prefix: 'fish', color: '#1565C0');
+  static const _huts = PointsLayer(prefix: 'huts', color: '#5D4037');
+  static const _myHuts = PointsLayer(prefix: 'myhuts', color: '#E65100');
+  List<Hut> _osmHuts = const [];
 
   MapLibreMapController? _controller;
   OfflineStyle? _style;
@@ -197,7 +211,8 @@ class _MapScreenState extends State<MapScreen> {
             Diag.record('Карта (БД)', e, st);
             return null;
           });
-      final style = await loadOfflineStyle(widget.region);
+      final style = await loadOfflineStyle(widget.region, MapLayersState.mode);
+      _osmHuts = (await RegionData.load(widget.region))?.huts ?? const [];
       final db = await dbFuture;
       if (!mounted) return;
       Diag.stage('карта: создание виджета MapLibre');
@@ -278,7 +293,135 @@ class _MapScreenState extends State<MapScreen> {
     await _fish.add(c, await _fishFeatures());
     await _salt.setVisible(c, MapLayersState.saltLicks);
     await _fish.setVisible(c, MapLayersState.fishing);
+    await _huts.add(c, _hutFeatures());
+    await _myHuts.add(c, await _myHutFeatures());
+    await _huts.setVisible(c, MapLayersState.huts);
+    await _myHuts.setVisible(c, MapLayersState.huts);
+    await c.addGeoJsonSource('search-src', _pointFc(null));
+    await c.addCircleLayer(
+      'search-src',
+      'search-circle',
+      const CircleLayerProperties(
+        circleRadius: 12,
+        circleColor: '#00000000',
+        circleStrokeColor: '#E91E63',
+        circleStrokeWidth: 4,
+      ),
+    );
     _layersReady = true;
+    if (widget.routeToFocus && widget.focusLat != null && !_routedToFocus) {
+      _routedToFocus = true;
+      await _buildRoute(LatLng(widget.focusLat!, widget.focusLon!));
+    }
+  }
+
+  bool _routedToFocus = false;
+
+  List<Map<String, Object?>> _hutFeatures() => [
+    for (var i = 0; i < _osmHuts.length; i++)
+      {
+        'type': 'Feature',
+        'id': i,
+        'properties': {'id': i, 'label': _osmHuts[i].name},
+        'geometry': {
+          'type': 'Point',
+          'coordinates': [_osmHuts[i].lon, _osmHuts[i].lat],
+        },
+      },
+  ];
+
+  Future<List<Map<String, Object?>>> _myHutFeatures() async => [
+    for (final h in await UserHutRepository(_db!).all())
+      {
+        'type': 'Feature',
+        'id': h.id,
+        'properties': {'id': h.id, 'label': h.name},
+        'geometry': {
+          'type': 'Point',
+          'coordinates': [h.lon, h.lat],
+        },
+      },
+  ];
+
+  Future<void> _showHut(Hut h) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(h.name.isEmpty ? 'Избушка без названия' : h.name,
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Text(kKindRu[h.kind] ?? h.kind, style: const TextStyle(fontSize: 17)),
+              Text(
+                h.nearRiver
+                    ? 'У реки${h.riverDistM != null ? ' (~${h.riverDistM} м до воды)' : ''}'
+                    : 'Реки рядом нет',
+                style: const TextStyle(fontSize: 17),
+              ),
+              Text('${h.lat.toStringAsFixed(5)}, ${h.lon.toStringAsFixed(5)} · данные OSM',
+                  style: Theme.of(ctx).textTheme.bodySmall),
+              const SizedBox(height: 10),
+              FilledButton.tonalIcon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _buildRoute(LatLng(h.lat, h.lon));
+                },
+                icon: const Icon(Icons.flag, color: Color(0xFFD32F2F)),
+                label: const Text('Маршрут сюда', style: TextStyle(fontSize: 17)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _search() async {
+    final n = await Navigator.of(context).push<NamedPlace>(
+      MaterialPageRoute(builder: (_) => SearchScreen(region: widget.region)),
+    );
+    if (n == null) return;
+    final ll = LatLng(n.lat, n.lon);
+    if (_layersReady) await _controller?.setGeoJsonSource('search-src', _pointFc(ll));
+    await _controller?.animateCamera(CameraUpdate.newLatLngZoom(ll, 12));
+    _setStatus('${n.name} (${n.kindRu})');
+  }
+
+  Future<void> _setMode(MapMode m) async {
+    MapLayersState.mode = m;
+    final st = await loadOfflineStyle(widget.region, m);
+    if (!mounted) return;
+    _layersReady = false;
+    setState(() {
+      _style = st;
+      if (m != MapMode.scheme && st.mode == MapMode.scheme) {
+        _status = 'Спутник для региона не скачан: показана схема. Скачайте «Спутник z≤12» в «Регионы и пакеты».';
+      }
+    });
+  }
+
+  Future<void> _downloadSatArea() async {
+    final c = _controller;
+    if (c == null) return;
+    try {
+      final b = await c.getVisibleRegion();
+      _setStatus('Качаю спутник для этой области…');
+      final got = await downloadSatArea(
+        b.southwest.latitude, b.southwest.longitude, b.northeast.latitude, b.northeast.longitude,
+        onProgress: (d, t) {
+          if (d % 20 == 0 || d == t) _setStatus('Спутник для области: $d из $t');
+        },
+      );
+      _setStatus('Спутник для области скачан ($got новых снимков). Приблизьте карту.');
+      await _setMode(MapLayersState.mode);
+    } catch (e) {
+      _setStatus('Не удалось скачать спутник: $e');
+    }
   }
 
   Future<List<Map<String, Object?>>> _saltFeatures() async =>
@@ -300,6 +443,9 @@ class _MapScreenState extends State<MapScreen> {
       await _fish.update(c, await _fishFeatures());
       await _salt.setVisible(c, MapLayersState.saltLicks);
       await _fish.setVisible(c, MapLayersState.fishing);
+      await _myHuts.update(c, await _myHutFeatures());
+      await _huts.setVisible(c, MapLayersState.huts);
+      await _myHuts.setVisible(c, MapLayersState.huts);
     } catch (e, st) {
       Diag.record('Карта (точки)', e, st);
     }
@@ -320,6 +466,11 @@ class _MapScreenState extends State<MapScreen> {
       if (s != null) {
         await _open(SaltLickEditScreen(existing: s, lat: s.lat, lon: s.lon));
       }
+    } else if (_huts.ownsLayer(layerId)) {
+      if (n >= 0 && n < _osmHuts.length) await _showHut(_osmHuts[n]);
+    } else if (_myHuts.ownsLayer(layerId)) {
+      final h = await UserHutRepository(db).byId(n);
+      if (h != null) await _open(HutEditScreen(existing: h, lat: h.lat, lon: h.lon));
     } else if (_fish.ownsLayer(layerId)) {
       final s = await FishingRepository(db).byId(n);
       if (s != null) {
@@ -420,6 +571,7 @@ class _MapScreenState extends State<MapScreen> {
                     'Рыбалка',
                     'fish',
                   ),
+                  btn(ctx, Icons.cabin, const Color(0xFFE65100), 'Избушка', 'hut'),
                   IconButton(
                     tooltip: 'Закрыть',
                     iconSize: 30,
@@ -448,6 +600,8 @@ class _MapScreenState extends State<MapScreen> {
         await _open(SaltLickEditScreen(lat: p.latitude, lon: p.longitude));
       case 'fish':
         await _open(FishingEditScreen(lat: p.latitude, lon: p.longitude));
+      case 'hut':
+        await _open(HutEditScreen(lat: p.latitude, lon: p.longitude));
       case 'to':
         await _buildRoute(p);
       case 'from':
@@ -469,6 +623,35 @@ class _MapScreenState extends State<MapScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                child: SegmentedButton<MapMode>(
+                  segments: [
+                    for (final m in MapMode.values)
+                      ButtonSegment(value: m, label: Text(m.titleRu, style: const TextStyle(fontSize: 16))),
+                  ],
+                  selected: {MapLayersState.mode},
+                  onSelectionChanged: (v) {
+                    Navigator.pop(ctx);
+                    _setMode(v.first);
+                  },
+                ),
+              ),
+              if (MapLayersState.mode != MapMode.scheme)
+                ListTile(
+                  leading: const Icon(Icons.satellite_alt),
+                  title: const Text('Скачать спутник для этой области', style: TextStyle(fontSize: 17)),
+                  subtitle: const Text('Подробнее (z13–14), нужен интернет'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _downloadSatArea();
+                  },
+                ),
+              SwitchListTile(
+                title: const Text('Избушки', style: TextStyle(fontSize: 18)),
+                value: MapLayersState.huts,
+                onChanged: (v) => setLocal(() => MapLayersState.huts = v),
+              ),
               SwitchListTile(
                 title: const Text('Солонцы', style: TextStyle(fontSize: 18)),
                 value: MapLayersState.saltLicks,
@@ -620,6 +803,11 @@ class _MapScreenState extends State<MapScreen> {
           if (kDebugMode)
             TextButton(onPressed: _importDemo, child: const Text('Демо')),
           IconButton(
+            tooltip: 'Поиск',
+            icon: const Icon(Icons.search),
+            onPressed: _search,
+          ),
+          IconButton(
             tooltip: 'Регионы и пакеты',
             icon: const Icon(Icons.download_for_offline),
             onPressed: () => Navigator.of(context).push(
@@ -755,6 +943,18 @@ class _MapScreenState extends State<MapScreen> {
                     child: Icon(Icons.add, size: 28, color: Color(0xAA000000)),
                   ),
                 ),
+                if (style.mode != MapMode.scheme)
+                  const Positioned(
+                    left: 40,
+                    bottom: 2,
+                    child: IgnorePointer(
+                      child: Text(
+                        '© EOxCloudless 2016 (Copernicus Sentinel), CC BY 4.0',
+                        style: TextStyle(fontSize: 10, color: Colors.white,
+                            shadows: [Shadow(blurRadius: 2, color: Colors.black)]),
+                      ),
+                    ),
+                  ),
                 if (_status.isNotEmpty)
                   Positioned(
                     // Над кнопкой «Точка», чтобы не перекрывать её.

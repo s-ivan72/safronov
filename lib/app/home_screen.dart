@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../features/contacts/contacts_screen.dart';
 import '../features/coverage/coverage_screen.dart';
 import '../features/fishing/fishing_screen.dart';
+import '../features/fishing/my_places_screen.dart';
 import '../features/ice_water/ice_water_screen.dart';
 import '../features/im_ok/im_ok_screen.dart';
 import '../features/map/map_screen.dart';
@@ -68,6 +69,11 @@ class _HomeScreenState extends State<HomeScreen> {
         'Рыбалка по сезонам',
         'Места, рыба, фильтр по сезону (работает офлайн)',
         () => _open(FishingScreen(region: _region)),
+      ),
+      _Item(
+        'Мои места',
+        'Избранные места рыбалки ★, маршрут, резервная копия',
+        () => _open(MyPlacesScreen(region: _region)),
       ),
       _Item(
         'Контакты охотхозяйств',

@@ -1,3 +1,8 @@
+import 'dart:convert';
+import 'package:moj_navigator/features/fishing/my_places_screen.dart';
+import 'package:moj_navigator/features/huts/user_hut.dart';
+import 'package:moj_navigator/features/map/sat_area.dart';
+import 'package:moj_navigator/features/packs/region_data.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -131,7 +136,7 @@ void main() {
       await v1.db.close();
 
       final v2 = await AppDatabase.openWith(factory: databaseFactoryFfi, path: path, loadSchema: _schema);
-      expect(await v2.db.getVersion(), 2);
+      expect(await v2.db.getVersion(), AppDatabase.schemaVersion);
       expect((await v2.db.query('ice_water_observations')).length, 1);
       expect((await SaltLickRepository(v2).all()).single.name, 'старый');
       expect((await v2.db.rawQuery('PRAGMA table_info(fishing_spots)')).any((r) => r['name'] == 'seasons'), isTrue);
@@ -245,6 +250,77 @@ void main() {
           expect(File('assets/glyphs/$font/$range.pbf').existsSync(), isTrue, reason: '$font $range');
         }
       }
+    });
+  });
+
+  group('v0.2.3', () {
+    test('миграция 2->3: избранное и мои избушки (pending)', () async {
+      final db = await _openMem();
+      final repo = FishingRepository(db);
+      final id = await repo.add(const FishingSpot(
+          name: 'Яма', lat: 53.1, lon: 91.2, waterBody: 'Абакан', favorite: true, species: ['хариус']));
+      final s = (await repo.byId(id))!;
+      expect(s.favorite, isTrue);
+      expect(s.waterBody, 'Абакан');
+      final huts = UserHutRepository(db);
+      await huts.add(const UserHut(name: 'Зимовьё', note: 'печка', lat: 53.2, lon: 90.1));
+      final all = await huts.all();
+      expect(all.single.syncStatus, 'pending');
+      expect(await huts.pendingCount(), 1);
+    });
+
+    test('резервная копия мест: экспорт/импорт без повторов', () async {
+      final db = await AppDatabase.openWith(
+          factory: databaseFactoryFfi, path: '${Directory.systemTemp.createTempSync().path}/a.db', loadSchema: _schema);
+      final repo = FishingRepository(db);
+      await repo.add(const FishingSpot(name: 'Плёс', lat: 52.5, lon: 89.9, favorite: true));
+      final json = jsonEncode({'spots': [for (final s in await repo.all()) s.toJson()]});
+      expect(await importSpots(json, repo), 0);
+      final db2 = await AppDatabase.openWith(
+          factory: databaseFactoryFfi, path: '${Directory.systemTemp.createTempSync().path}/b.db', loadSchema: _schema);
+      final repo2 = FishingRepository(db2);
+      expect(await importSpots(json, repo2), 1);
+      expect((await repo2.all()).single.favorite, isTrue);
+    });
+
+    test('офлайн-поиск: Большой Пит, ё/е, порядок', () {
+      final all = [
+        const NamedPlace('Малый Пит', 'river', 59.0, 93.0),
+        const NamedPlace('Большой Пит', 'river', 59.16, 93.6),
+        const NamedPlace('Питерка', 'village', 55.0, 92.0),
+        const NamedPlace('Озёрное', 'village', 53.0, 91.0),
+      ];
+      expect(searchNames(all, 'большой пит').first.name, 'Большой Пит');
+      expect(searchNames(all, 'пит').first.name, 'Питерка');
+      expect(searchNames(all, 'пит').length, 3);
+      expect(searchNames(all, 'озерное').single.name, 'Озёрное');
+      expect(searchNames(all, ''), isEmpty);
+      final d = RegionData.parse('{"names":[["Абакан","river",53.7,91.4]],"huts":[{"name":"Приют","kind":"alpine_hut","lat":51.4,"lon":86.8,"near_river":true,"river_dist_m":96}]}');
+      expect(d.names.single.kindRu, 'река');
+      expect(d.huts.single.riverDistM, 96);
+    });
+
+    test('гибрид: спутник под линиями, без заливок; без пакета — схема', () {
+      final tpl = File('assets/map/style_offline.json').readAsStringSync();
+      final base = fillStyleTemplate(tpl, pmtilesPath: '/p/k.pmtiles', glyphsDir: '/g');
+      expect(applyMapMode(base, MapMode.hybrid), base);
+      final h = jsonDecode(applyMapMode(base, MapMode.hybrid, satPmtiles: '/p/s.pmtiles', satAreaDir: '/a'))
+          as Map<String, dynamic>;
+      final ids = [for (final l in h['layers'] as List) l['id']];
+      expect(ids.take(3), ['background', 'satellite', 'satellite-area']);
+      expect(ids, contains('roads_major'));
+      expect(ids, contains('places_locality'));
+      expect(ids, isNot(contains('landcover')));
+      expect((h['sources'] as Map)['sat']['url'], 'pmtiles://file:///p/s.pmtiles');
+      final sat = jsonDecode(applyMapMode(base, MapMode.satellite, satPmtiles: '/p/s.pmtiles')) as Map;
+      expect((sat['layers'] as List).length, 2);
+    });
+
+    test('тайлы области z13-14', () {
+      final t = tilesForBBox(53.70, 91.40, 53.75, 91.48, 13);
+      expect(t, isNotEmpty);
+      expect(t.every((e) => e.$1 == 13), isTrue);
+      expect(tilesForBBox(53.70, 91.40, 53.75, 91.48, 14).length, greaterThanOrEqualTo(t.length));
     });
   });
 }

@@ -25,6 +25,8 @@ class _FishingEditScreenState extends State<FishingEditScreen> {
   late final _lon = TextEditingController(text: fmtCoord(widget.existing?.lon ?? widget.lon));
   late final Set<String> _fish = {...?widget.existing?.species};
   late final Set<Season> _seasons = {...?widget.existing?.seasons};
+  late final _river = TextEditingController(text: widget.existing?.waterBody ?? '');
+  late bool _favorite = widget.existing?.favorite ?? false;
   String? _error;
 
   Future<void> _save() async {
@@ -44,6 +46,8 @@ class _FishingEditScreenState extends State<FishingEditScreen> {
       species: kFishSpecies.where(_fish.contains).toList()
         ..addAll(_fish.where((f) => !kFishSpecies.contains(f))),
       seasons: _seasons,
+      waterBody: _river.text.trim().isEmpty ? null : _river.text.trim(),
+      favorite: _favorite,
     );
     final repo = FishingRepository(await AppDatabase.open());
     if (spot.id == null) {
@@ -67,7 +71,19 @@ class _FishingEditScreenState extends State<FishingEditScreen> {
     final isNew = widget.existing == null;
     const h = TextStyle(fontSize: 18, fontWeight: FontWeight.w600);
     return Scaffold(
-      appBar: AppBar(title: Text(isNew ? 'Новое место рыбалки' : 'Место рыбалки')),
+      appBar: AppBar(
+        title: Text(isNew ? 'Новое место рыбалки' : 'Место рыбалки'),
+        actions: [
+          IconButton(
+            key: const Key('fs-fav'),
+            tooltip: _favorite ? 'Убрать из «Моих мест»' : 'В «Мои места»',
+            iconSize: 32,
+            icon: Icon(_favorite ? Icons.star : Icons.star_border,
+                color: _favorite ? const Color(0xFFFFA000) : null),
+            onPressed: () => setState(() => _favorite = !_favorite),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -76,6 +92,13 @@ class _FishingEditScreenState extends State<FishingEditScreen> {
             controller: _name,
             style: const TextStyle(fontSize: 18),
             decoration: const InputDecoration(labelText: 'Название (подпись на карте)', border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('fs-river'),
+            controller: _river,
+            style: const TextStyle(fontSize: 18),
+            decoration: const InputDecoration(labelText: 'Река / водоём', border: OutlineInputBorder()),
           ),
           const SizedBox(height: 16),
           const Text('Рыба', style: h),

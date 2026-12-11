@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart' show MethodChannel, rootBundle;
@@ -99,8 +100,88 @@ Future<Directory> ensureGlyphs() async {
   return dir;
 }
 
+/// Вид карты.
+enum MapMode {
+  hybrid('Гибрид'),
+  satellite('Спутник'),
+  scheme('Схема');
+
+  const MapMode(this.titleRu);
+  final String titleRu;
+}
+
+/// Подпись к спутниковому слою (условие лицензии CC BY 4.0).
+const String kSatAttribution =
+    'Спутник: EOxCloudless 2016 by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016), CC BY 4.0';
+
+/// Адрес тайлов EOxCloudless 2016 (CC BY 4.0) для докачки z13–14 по видимой области.
+const String kSatTileUrl = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg';
+
+/// Пакет «Спутник z≤12» региона: `<documents>/packs/satellite_<код>.pmtiles`
+Future<File> satellitePackFile(Region r) async =>
+    File(p.join((await packsDir()).path, 'satellite_${r.code}.pmtiles'));
+
+/// Докачанные по области тайлы z13–14: `<documents>/sat_area/{z}/{x}/{y}.jpg`
+Future<Directory> satAreaDir() async {
+  final docs = await getApplicationDocumentsDirectory();
+  return Directory(p.join(docs.path, 'sat_area'));
+}
+
+/// Слои схемы, которые в гибриде закрывали бы снимок (заливки).
+bool _isFillLayer(Map<String, dynamic> l) =>
+    l['type'] == 'fill' || l['id'] == 'background';
+
+/// Перестроить стиль под вид карты. Без спутникового пакета — всегда схема.
+String applyMapMode(String styleJson, MapMode mode, {String? satPmtiles, String? satAreaDir}) {
+  if (mode == MapMode.scheme || satPmtiles == null) return styleJson;
+  final st = jsonDecode(styleJson) as Map<String, dynamic>;
+  final sources = Map<String, dynamic>.from(st['sources'] as Map);
+  sources['sat'] = {
+    'type': 'raster',
+    'url': 'pmtiles://file://$satPmtiles',
+    'tileSize': 256,
+    'attribution': kSatAttribution,
+  };
+  final layers = [for (final l in st['layers'] as List) Map<String, dynamic>.from(l as Map)];
+  final kept = <Map<String, dynamic>>[
+    {'id': 'background', 'type': 'background', 'paint': {'background-color': '#1f2a1a'}},
+    {'id': 'satellite', 'type': 'raster', 'source': 'sat'},
+  ];
+  if (satAreaDir != null) {
+    sources['sat-area'] = {
+      'type': 'raster',
+      'tiles': ['file://$satAreaDir/{z}/{x}/{y}.jpg'],
+      'tileSize': 256,
+      'minzoom': 13,
+      'maxzoom': 14,
+    };
+    kept.add({'id': 'satellite-area', 'type': 'raster', 'source': 'sat-area', 'minzoom': 13});
+  }
+  if (mode == MapMode.hybrid) {
+    for (final l in layers) {
+      if (_isFillLayer(l)) continue;
+      // На снимке подписи и линии нужны светлыми с тёмной обводкой.
+      if (l['type'] == 'symbol') {
+        final paint = Map<String, dynamic>.from((l['paint'] as Map?) ?? {});
+        paint['text-color'] = '#ffffff';
+        paint['text-halo-color'] = '#000000';
+        paint['text-halo-width'] = 1.5;
+        l['paint'] = paint;
+      }
+      kept.add(l);
+    }
+  }
+  st['sources'] = sources;
+  st['layers'] = kept;
+  return jsonEncode(st);
+}
+
 class OfflineStyle {
-  const OfflineStyle(this.json, {required this.hasBasemap, this.overviewOnly = false});
+  const OfflineStyle(this.json,
+      {required this.hasBasemap, this.overviewOnly = false, this.mode = MapMode.scheme});
+
+  /// Какой вид карты получился (гибрид/спутник без спутникового пакета становятся схемой).
+  final MapMode mode;
 
   /// Подробной карты региона нет: показана только обзорная (мелкий масштаб).
   final bool overviewOnly;
@@ -122,8 +203,13 @@ const bool kGlyphsRemote = bool.fromEnvironment('GLYPHS_REMOTE');
 
 /// Стиль карты региона: скачанная подложка, иначе обзорная из APK, иначе пустой фон.
 /// Никаких адресов в интернете: всё из файлов на устройстве.
-Future<OfflineStyle> loadOfflineStyle([Region? region]) async {
+Future<OfflineStyle> loadOfflineStyle([Region? region, MapMode mode = MapMode.hybrid]) async {
   final r = region ?? kRegions.first;
+  final satFile = await satellitePackFile(r);
+  final hasSat = await File('${satFile.path}.sha256').exists() && await satFile.exists();
+  final areaDir = await satAreaDir();
+  final hasArea = await areaDir.exists();
+  final effective = hasSat ? mode : MapMode.scheme;
   final pack = await ensureRegionPack(r);
   if (pack != null) {
     final (file, overview) = pack;
@@ -137,9 +223,15 @@ Future<OfflineStyle> loadOfflineStyle([Region? region]) async {
           .replaceAll('NotoSansItalic', 'Noto Sans Italic');
     }
     return OfflineStyle(
-      fillStyleTemplate(tpl, pmtilesPath: file.path, glyphsDir: glyphs.path),
+      applyMapMode(
+        fillStyleTemplate(tpl, pmtilesPath: file.path, glyphsDir: glyphs.path),
+        effective,
+        satPmtiles: hasSat ? satFile.path : null,
+        satAreaDir: hasArea ? areaDir.path : null,
+      ),
       hasBasemap: true,
       overviewOnly: overview,
+      mode: effective,
     );
   }
   return OfflineStyle(

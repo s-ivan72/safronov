@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/regions.dart';
 import 'pack_manifest.dart';
 import 'pack_store.dart';
+import 'region_data.dart';
 
 /// Менеджер регионов: для каждого региона и слоя — размер, скачать/докачать, обновить, удалить.
 class RegionManagerScreen extends StatefulWidget {
@@ -68,6 +69,7 @@ class _RegionManagerScreenState extends State<RegionManagerScreen> {
         },
       );
       _states[k] = PackState.installed;
+      RegionData.invalidate();
       _snack('Готово: ${it.file}');
     } catch (e) {
       _states[k] = await _store.state(it);
@@ -81,6 +83,7 @@ class _RegionManagerScreenState extends State<RegionManagerScreen> {
 
   Future<void> _delete(PackItem it) async {
     await _store.delete(it);
+    RegionData.invalidate();
     final k = _key(it);
     _states[k] = PackState.absent;
     _progress.remove(k);
