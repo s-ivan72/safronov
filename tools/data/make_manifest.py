@@ -21,6 +21,7 @@ for code, base in REGIONS.items():
     FILES[f"valhalla_{code}.tar"] = (code, "valhalla")
     FILES[f"satellite_{code}.pmtiles"] = (code, "satellite")
     FILES[f"data_{code}.json"] = (code, "data")
+    FILES[f"water_{code}.bin.gz"] = (code, "water")  # v0.3.0, отдельный предрелиз packs-water-YYYYMMDD
 
 def main():
     tag = sys.argv[1]

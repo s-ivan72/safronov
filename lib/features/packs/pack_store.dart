@@ -13,6 +13,11 @@ const String kPacksTag = 'packs-20261211';
 const String kManifestUrl =
     'https://github.com/s-ivan72/safronov/releases/download/$kPacksTag/manifest.json';
 
+/// «Водные пакеты» (реки с течением + паромы, v0.3.0) лежат в отдельном предрелизе со своим manifest.json.
+const String kWaterTag = 'packs-water-20261212';
+const String kWaterManifestUrl =
+    'https://github.com/s-ivan72/safronov/releases/download/$kWaterTag/manifest.json';
+
 const _ch = MethodChannel('ru.mojnavigator/packs');
 
 /// Состояние пакета на устройстве.
@@ -59,10 +64,21 @@ class PackStore {
 
   Future<String> sha256Of(File f) async => (await _ch.invokeMethod<String>('sha256', {'path': f.path}))!;
 
+  /// Основной список плюс список водных пакетов (если тот недоступен, просто без них).
   Future<PackManifest> fetchManifest() async {
-    final cacheFile = File(p.join((await packsDir()).path, 'manifest.json'));
+    final main = await _fetchOne(kManifestUrl, 'manifest.json');
     try {
-      final text = await _getText(kManifestUrl);
+      final water = await _fetchOne(kWaterManifestUrl, 'manifest_water.json');
+      return PackManifest(version: main.version, items: [...main.items, ...water.items]);
+    } catch (_) {
+      return main;
+    }
+  }
+
+  Future<PackManifest> _fetchOne(String url, String cacheName) async {
+    final cacheFile = File(p.join((await packsDir()).path, cacheName));
+    try {
+      final text = await _getText(url);
       final m = PackManifest.parse(text);
       await cacheFile.writeAsString(text);
       return m;

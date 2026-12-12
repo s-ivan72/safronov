@@ -5,7 +5,8 @@ enum PackLayer {
   basemap('basemap', 'Карта (схема)'),
   valhalla('valhalla', 'Маршруты (пешком)'),
   satellite('satellite', 'Спутник z≤12'),
-  data('data', 'Подписи и данные');
+  data('data', 'Подписи и данные'),
+  water('water', 'Реки и паромы (лодка)');
 
   const PackLayer(this.code, this.titleRu);
   final String code;
