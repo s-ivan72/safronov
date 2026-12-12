@@ -13,12 +13,18 @@ class ValhallaService {
 
   final MethodChannel _channel;
   bool _ready = false;
+  String? _tilesPath;
 
   bool get isReady => _ready;
 
+  /// На каком tar запущен движок (общий «Дороги, 5 регионов» или пакет региона).
+  String? get tilesPath => _ready ? _tilesPath : null;
+
   /// Запускает движок на tar-экстракте (абсолютный путь на устройстве).
   Future<void> init(String tilesTarPath) async {
+    _ready = false;
     await _channel.invokeMethod<void>('init', {'tilesTar': tilesTarPath});
+    _tilesPath = tilesTarPath;
     _ready = true;
   }
 

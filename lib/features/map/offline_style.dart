@@ -37,6 +37,11 @@ Future<File> regionPackFile(Region r) async =>
 Future<File> valhallaTilesFile(Region r) async =>
     File(p.join((await packsDir()).path, 'valhalla_${r.code}.tar'));
 
+/// Общий tar-экстракт Valhalla на все 5 регионов («Дороги, 5 регионов»): `<documents>/packs/valhalla_all5.tar`.
+/// Если он скачан, маршруты строятся по нему (и через границы регионов).
+const String kValhallaAllFile = 'valhalla_all5.tar';
+Future<File> valhallaAllTilesFile() async => File(p.join((await packsDir()).path, kValhallaAllFile));
+
 /// Обзорная карта всех 5 регионов (z≤8), встроена в APK: `assets/packs/overview.pmtiles`.
 const String kOverviewAsset = 'assets/packs/overview.pmtiles';
 

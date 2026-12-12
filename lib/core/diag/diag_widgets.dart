@@ -100,6 +100,7 @@ class DiagErrorScreen extends StatelessWidget {
             Row(
               children: [
                 DiagButton('Копировать', () => Diag.copy(_all)),
+                DiagButton('Поделиться журналом', () => Diag.shareLog(_all)),
                 if (onContinue != null)
                   DiagButton('Продолжить', onContinue!),
               ],

@@ -37,6 +37,7 @@ import '../salt_licks/salt_lick_edit_screen.dart';
 import '../salt_licks/salt_lick_repository.dart';
 import 'offline_style.dart';
 import 'points_layer.dart';
+import '../routing/route_failure.dart';
 
 /// Карта региона: офлайн-подложка (скачанный пакет или обзор из APK), границы охотугодий, лёд и вода,
 /// солонцы, места рыбалки, маршрут Valhalla.
@@ -72,9 +73,20 @@ class MapLayersState {
 }
 
 class _MapScreenState extends State<MapScreen> {
-  static const _salt = PointsLayer(prefix: 'salt', color: '#8D6E63');
-  static const _fish = PointsLayer(prefix: 'fish', color: '#1565C0');
+  final _salt = PointsLayer(prefix: 'salt', color: '#8D6E63');
+  final _fish = PointsLayer(prefix: 'fish', color: '#1565C0');
   List<Hut> _osmHuts = const [];
+
+  /// Нет пакета «Подписи и данные» региона: чужих избушек нет, показываем подсказку.
+  bool _hutDataMissing = false;
+
+  /// Текущий маршрут (линия) и отмеченный результат поиска: рисуются заново после смены вида карты.
+  Map<String, dynamic>? _routeFc;
+  LatLng? _searchPt;
+
+  /// Номер загрузки стиля: растёт при каждой смене вида карты (гибрид/спутник/схема).
+  int _styleGen = 0;
+  final Set<String> _quietLogged = {};
   List<UserHut> _userHuts = const [];
 
   MapLibreMapController? _controller;
@@ -128,7 +140,7 @@ class _MapScreenState extends State<MapScreen> {
       if (!await f.exists()) return;
       final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
       _mark = LatLng((j['lat'] as num).toDouble(), (j['lon'] as num).toDouble());
-      if (_layersReady) await _controller?.setGeoJsonSource('mark-src', _pointFc(_mark));
+      await _setSource('mark-src', _pointFc(_mark));
     } catch (_) {}
   }
 
@@ -162,7 +174,7 @@ class _MapScreenState extends State<MapScreen> {
       }
       final ll = LatLng(pos.latitude, pos.longitude);
       _me = ll;
-      if (_layersReady) await _controller?.setGeoJsonSource('me-src', _pointFc(ll));
+      await _setSource('me-src', _pointFc(ll));
       return ll;
     } catch (e) {
       _setStatus('Ошибка GPS: $e');
@@ -172,6 +184,58 @@ class _MapScreenState extends State<MapScreen> {
 
   void _setStatus(String s) {
     if (mounted) setState(() => _status = s);
+  }
+
+  /// Ошибка «карта/источник/слой ещё не готовы» (стиль перезагружается): не показываем как ошибку,
+  /// один раз пишем в файл журнала. Остальные ошибки: в журнал ошибок как обычно.
+  void _mapError(String what, Object e, StackTrace st) {
+    if (isMapNotReadyError(e)) {
+      if (_quietLogged.add(what)) Diag.note('Карта', '$what: карта ещё не готова, данные дорисуются после загрузки ($e)');
+    } else {
+      Diag.record('Карта ($what)', e, st);
+    }
+  }
+
+  /// Обновить точки GeoJSON-источника, только когда слои карты готовы.
+  Future<void> _setSource(String id, Map<String, dynamic> fc) async {
+    final c = _controller;
+    if (c == null || !_layersReady) return;
+    try {
+      await c.setGeoJsonSource(id, fc);
+    } catch (e, st) {
+      _mapError('источник $id', e, st);
+    }
+  }
+
+  /// Чужие избушки из пакета «Подписи и данные» (перечитываются после возврата из «Регионы и пакеты»).
+  Future<void> _loadOsmHuts() async {
+    try {
+      final has = await (await RegionData.fileFor(widget.region)).exists();
+      final huts = has ? (await RegionData.load(widget.region))?.huts ?? const <Hut>[] : const <Hut>[];
+      _osmHuts = huts;
+      _hutDataMissing = !has;
+      if (mounted) setState(() {});
+    } catch (e, st) {
+      Diag.record('Карта (избушки)', e, st);
+    }
+  }
+
+  /// После «Регионы и пакеты»: подхватить скачанное без повторного открытия карты.
+  Future<void> _openPacks() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const RegionManagerScreen()),
+    );
+    if (!mounted) return;
+    RegionData.invalidate();
+    await _loadOsmHuts();
+    await _setMode(MapLayersState.mode);
+  }
+
+  Future<void> _clearRoute() async {
+    _routeFc = null;
+    _routeFrom = null;
+    await _setSource('route-src', _empty);
+    _setStatus('');
   }
 
   Future<void> _whereAmI() async {
@@ -204,7 +268,7 @@ class _MapScreenState extends State<MapScreen> {
     if (ll == null) return;
     _mark = ll;
     await (await _markFile()).writeAsString(jsonEncode({'lat': ll.latitude, 'lon': ll.longitude}));
-    if (_layersReady) await _controller?.setGeoJsonSource('mark-src', _pointFc(ll));
+    await _setSource('mark-src', _pointFc(ll));
     _setStatus('Метка поставлена. «Вернуться» покажет путь к ней.');
   }
 
@@ -230,7 +294,7 @@ class _MapScreenState extends State<MapScreen> {
             return null;
           });
       final style = await loadOfflineStyle(widget.region, MapLayersState.mode);
-      _osmHuts = (await RegionData.load(widget.region))?.huts ?? const [];
+      await _loadOsmHuts();
       final db = await dbFuture;
       if (!mounted) return;
       Diag.stage('карта: создание виджета MapLibre');
@@ -257,29 +321,35 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _onStyleLoaded() async {
+    final gen = _styleGen;
     try {
       Diag.stage('карта: стиль загружен, добавляю слои');
-      await _addLayers();
+      await _addLayers(gen);
       Diag.stage('карта: готова');
     } catch (e, st) {
+      if (gen != _styleGen || isMapNotReadyError(e)) {
+        // Стиль сменился, пока добавлялись слои: их добавит следующая загрузка стиля.
+        _mapError('слои', e, st);
+        return;
+      }
       Diag.record('Карта (слои)', e, st);
       if (mounted) setState(() => _status = 'Ошибка слоёв карты: $e');
     }
   }
 
-  Future<void> _addLayers() async {
+  Future<void> _addLayers(int gen) async {
     final c = _controller;
     final db = _db;
     if (c == null || db == null) return;
+    _layersReady = false;
+    _salt.styleGone();
+    _fish.styleGone();
     final grounds = await HuntingGroundRepository(db)
         .byRegion(widget.region.code);
     await HuntingGroundsLayer.add(c, grounds);
     final obs = await IceWaterRepository(db).latest();
     await IceWaterLayer.add(c, obs);
-    await c.addGeoJsonSource('route-src', const {
-      'type': 'FeatureCollection',
-      'features': [],
-    });
+    await c.addGeoJsonSource('route-src', _routeFc ?? _empty);
     await c.addLineLayer(
       'route-src',
       'route-line',
@@ -313,7 +383,7 @@ class _MapScreenState extends State<MapScreen> {
     await _fish.setVisible(c, MapLayersState.fishing);
     // Избушки рисуются виджетами поверх карты (HutMarkersOverlay), а не слоями MapLibre.
     await _loadUserHuts();
-    await c.addGeoJsonSource('search-src', _pointFc(null));
+    await c.addGeoJsonSource('search-src', _pointFc(_searchPt));
     await c.addCircleLayer(
       'search-src',
       'search-circle',
@@ -324,6 +394,7 @@ class _MapScreenState extends State<MapScreen> {
         circleStrokeWidth: 4,
       ),
     );
+    if (gen != _styleGen) return; // стиль уже сменился: слои добавит следующая загрузка
     _layersReady = true;
     if (widget.routeToFocus && widget.focusLat != null && !_routedToFocus) {
       _routedToFocus = true;
@@ -402,7 +473,8 @@ class _MapScreenState extends State<MapScreen> {
     );
     if (n == null) return;
     final ll = LatLng(n.lat, n.lon);
-    if (_layersReady) await _controller?.setGeoJsonSource('search-src', _pointFc(ll));
+    _searchPt = ll;
+    await _setSource('search-src', _pointFc(ll));
     await _controller?.animateCamera(CameraUpdate.newLatLngZoom(ll, 12));
     _setStatus('${n.name} (${n.kindRu})');
   }
@@ -411,8 +483,14 @@ class _MapScreenState extends State<MapScreen> {
     MapLayersState.mode = m;
     final st = await loadOfflineStyle(widget.region, m);
     if (!mounted) return;
+    if (st.json == _style?.json) return; // тот же стиль: карта не перезагружается, слои на месте
+    // Стиль меняется: старые источники и слои пропадут. До загрузки нового стиля точки не обновляем.
+    _styleGen++;
     _layersReady = false;
+    _salt.styleGone();
+    _fish.styleGone();
     setState(() {
+      if (!st.overviewOnly && _status.startsWith('Подробная карта региона не скачана')) _status = '';
       _style = st;
       if (m != MapMode.scheme && st.mode == MapMode.scheme) {
         _status = 'Спутник для региона не скачан: показана схема. Скачайте «Спутник z≤12» в «Регионы и пакеты».';
@@ -461,7 +539,7 @@ class _MapScreenState extends State<MapScreen> {
       await _loadUserHuts();
       if (mounted) setState(() {});
     } catch (e, st) {
-      Diag.record('Карта (точки)', e, st);
+      _mapError('точки', e, st);
     }
   }
 
@@ -720,15 +798,18 @@ class _MapScreenState extends State<MapScreen> {
     ) as Map<String, dynamic>;
     final repo = HuntingGroundRepository(db);
     await repo.importFeatureCollection(widget.region.code, fc);
-    await HuntingGroundsLayer.update(
-      c,
-      await repo.byRegion(widget.region.code),
-    );
+    if (!_layersReady) return;
+    try {
+      await HuntingGroundsLayer.update(c, await repo.byRegion(widget.region.code));
+    } catch (e, st) {
+      _mapError('охотугодья', e, st);
+    }
   }
 
   /// Маршрут пешком (Valhalla, офлайн) в точку [dest]. Старт: [from], иначе точка «отсюда»,
-  /// иначе текущее местоположение (GPS). Нет пакета маршрутов или дорог рядом — прямая линия
-  /// с расстоянием и азимутом.
+  /// иначе текущее местоположение (GPS). Тайлы: общий пакет «Дороги, 5 регионов», если скачан,
+  /// иначе «Маршруты (пешком)» региона. Не получилось: прямая линия с расстоянием и азимутом
+  /// и настоящая причина в подписи (текст ошибки движка: в журнале, раздел «Маршрут»).
   Future<void> _buildRoute(LatLng dest, {LatLng? from}) async {
     final c = _controller;
     if (c == null) return;
@@ -736,17 +817,30 @@ class _MapScreenState extends State<MapScreen> {
     if (start == null) return;
     _routeFrom = null;
     final straight = straightLineText(start.latitude, start.longitude, dest.latitude, dest.longitude);
-    String? why;
-    try {
-      if (!_valhalla.isReady) {
-        final tar = await valhallaTilesFile(widget.region);
-        if (!await tar.exists()) {
-          why = 'пакет маршрутов не скачан';
-        } else {
-          await _valhalla.init(tar.path);
-        }
-      }
-      if (_valhalla.isReady) {
+    String ll(LatLng q) => '${q.latitude.toStringAsFixed(5)},${q.longitude.toStringAsFixed(5)}';
+
+    File? tar;
+    var combined = false;
+    final all = await valhallaAllTilesFile();
+    if (await all.exists()) {
+      tar = all;
+      combined = true;
+    } else {
+      final t = await valhallaTilesFile(widget.region);
+      if (await t.exists()) tar = t;
+    }
+    bool inPack(LatLng q) =>
+        combined ? inAnyRegion(q.latitude, q.longitude) : widget.region.containsPoint(q.latitude, q.longitude);
+
+    RouteFailure why;
+    if (tar == null) {
+      why = RouteFailure.noPack;
+      Diag.note('Маршрут', 'не построен: нет пакета маршрутов (${ll(start)} -> ${ll(dest)})');
+    } else {
+      var duringInit = true;
+      try {
+        if (_valhalla.tilesPath != tar.path) await _valhalla.init(tar.path);
+        duringInit = false;
         final RouteResult r = await _valhalla.route(
           fromLat: start.latitude,
           fromLon: start.longitude,
@@ -754,18 +848,26 @@ class _MapScreenState extends State<MapScreen> {
           toLon: dest.longitude,
           costing: 'pedestrian',
         );
-        await c.setGeoJsonSource('route-src', r.toGeoJson());
+        _routeFc = r.toGeoJson();
+        await _setSource('route-src', _routeFc!);
         await _fitRoute([for (final pt in r.shape) LatLng(pt[1], pt[0])]);
+        Diag.note('Маршрут', 'построен по ${p.basename(tar.path)}: ${r.lengthKm.toStringAsFixed(1)} км (${ll(start)} -> ${ll(dest)})');
         _setStatus(
           'Пешком: ${r.lengthKm.toStringAsFixed(1).replaceAll('.', ',')} км, ~${durationRu(r.timeSeconds)}\n$straight',
         );
         return;
+      } catch (e, st) {
+        why = classifyRouteError('$e', duringInit: duringInit, fromInPack: inPack(start), toInPack: inPack(dest));
+        final msg = 'не построен (${why.textRu}); пакет ${p.basename(tar.path)}; '
+            '${ll(start)} -> ${ll(dest)}; ошибка движка: $e';
+        if (why == RouteFailure.engineFailed || why == RouteFailure.other) {
+          Diag.record('Маршрут', 'Маршрут $msg', st);
+        } else {
+          Diag.note('Маршрут', msg);
+        }
       }
-    } catch (e) {
-      why = 'нет дорог и троп рядом';
-      Diag.record('Маршрут', e, StackTrace.current);
     }
-    await c.setGeoJsonSource('route-src', {
+    _routeFc = {
       'type': 'FeatureCollection',
       'features': [
         {
@@ -780,9 +882,18 @@ class _MapScreenState extends State<MapScreen> {
           },
         },
       ],
-    });
+    };
+    await _setSource('route-src', _routeFc!);
     await _fitRoute([start, dest]);
-    _setStatus('$straight\n(маршрут по дорогам не построен: $why)');
+    final hint = switch (why) {
+      RouteFailure.noPack =>
+        '\nСкачайте «Маршруты (пешком)» региона или «Дороги, 5 регионов» (кнопка ⬇ вверху).',
+      RouteFailure.outsidePack when !combined =>
+        '\nДля маршрутов между регионами скачайте «Дороги, 5 регионов» (кнопка ⬇ вверху).',
+      _ => '',
+    };
+    if (mounted) setState(() {}); // показать кнопку «Убрать маршрут»
+    _setStatus('$straight\n(маршрут по дорогам не построен: ${why.textRu})$hint');
   }
 
   void _switchRegion(Region r) {
@@ -828,9 +939,7 @@ class _MapScreenState extends State<MapScreen> {
           IconButton(
             tooltip: 'Регионы и пакеты',
             icon: const Icon(Icons.download_for_offline),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const RegionManagerScreen()),
-            ),
+            onPressed: _openPacks,
           ),
           PopupMenuButton<Region>(
             tooltip: 'Регион',
@@ -965,9 +1074,39 @@ class _MapScreenState extends State<MapScreen> {
                       _sideButton(Icons.push_pin, 'Метка', _setMark),
                       const SizedBox(height: 8),
                       _sideButton(Icons.u_turn_left, 'Вернуться', _returnToMark),
+                      if (_routeFc != null) ...[
+                        const SizedBox(height: 8),
+                        _sideButton(Icons.close, 'Убрать маршрут', _clearRoute),
+                      ],
                     ],
                   ),
                 ),
+                // Подсказка: чужих избушек нет, пока не скачан пакет «Подписи и данные».
+                if (MapLayersState.huts && _hutDataMissing)
+                  Positioned(
+                    top: 12,
+                    left: 150,
+                    right: 84,
+                    child: Center(
+                      child: Material(
+                        elevation: 3,
+                        borderRadius: BorderRadius.circular(10),
+                        color: const Color(0xFFFFF3E0),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: _openPacks,
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            child: Text(
+                              'Чужие избушки появятся после скачивания «Подписи и данные» (нажмите)',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 13, color: Color(0xFF5D4037)),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 // Перекрестие: куда встанет точка по кнопке «Точка».
                 const IgnorePointer(
                   child: Center(

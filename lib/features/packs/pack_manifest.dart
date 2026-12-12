@@ -5,7 +5,10 @@ enum PackLayer {
   basemap('basemap', 'Карта (схема)'),
   valhalla('valhalla', 'Маршруты (пешком)'),
   satellite('satellite', 'Спутник z≤12'),
-  data('data', 'Подписи и данные');
+  data('data', 'Подписи и данные'),
+
+  /// Общий пакет маршрутов на все 5 регионов (регион [kAllRegionsCode]): маршруты через границы регионов.
+  roadsAll('roads_all', 'Дороги, 5 регионов (маршруты)');
 
   const PackLayer(this.code, this.titleRu);
   final String code;
@@ -18,6 +21,9 @@ enum PackLayer {
     return null;
   }
 }
+
+/// Код «региона» общего пакета на все 5 регионов в manifest.json.
+const String kAllRegionsCode = 'all';
 
 /// Один файл пакета в manifest.json (лежит в релизе packs-YYYYMMDD на GitHub).
 class PackItem {
