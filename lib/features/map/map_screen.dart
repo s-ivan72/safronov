@@ -90,6 +90,9 @@ class _MapScreenState extends State<MapScreen> {
 
   /// Текущий маршрут из этапов (карточка внизу). null: прямая или маршрута нет.
   MultimodalRoute? _mm;
+
+  /// Карточка маршрута развёрнута (по строке на этап).
+  bool _cardOpen = false;
   RiverRouter? _river;
   String? _riverRegion;
   LatLng? _searchPt;
@@ -270,7 +273,7 @@ class _MapScreenState extends State<MapScreen> {
       await _controller?.animateCamera(CameraUpdate.newLatLngBounds(
         LatLngBounds(southwest: LatLng(s, w), northeast: LatLng(n, e)),
         // Снизу место под карточку маршрута из этапов (она выше обычной подписи).
-        left: 60, right: 60, top: 160, bottom: _mm != null ? 60.0 + 28.0 * _mm!.stages.length + 170 : 200,
+        left: 60, right: 60, top: 240, bottom: _mm != null ? 170 : 200,
       ));
     } catch (_) {}
   }
@@ -874,6 +877,7 @@ class _MapScreenState extends State<MapScreen> {
         if (res.straightOnly && res.failures.isNotEmpty) throw Exception(res.failures.first);
         final route = res.best.route;
         _mm = route;
+        _cardOpen = false;
         _routeFc = route.toGeoJson();
         await _setSource('route-src', _routeFc!);
         await _fitRoute([
@@ -931,31 +935,68 @@ class _MapScreenState extends State<MapScreen> {
     _setStatus('$straight\n(маршрут по дорогам не построен: ${why.textRu})$hint');
   }
 
-  /// Карточка маршрута: по строке на этап (цветной значок, способ, км, время) и итог.
-  List<Widget> _routeCardRows(MultimodalRoute r) {
-    IconData icon(TravelMode m) => switch (m) {
-      TravelMode.car => Icons.directions_car,
-      TravelMode.ferry => Icons.directions_boat_filled,
-      TravelMode.boat => Icons.rowing,
-      TravelMode.foot => Icons.directions_walk,
-      TravelMode.offRoad => Icons.explore,
-    };
-    Color color(TravelMode m) => Color(int.parse('FF${modeColorHex(m).substring(1)}', radix: 16));
-    return [
-      for (final st in r.stages)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 2),
-          child: Row(
-            children: [
-              Icon(icon(st.mode), size: 20, color: color(st.mode)),
-              const SizedBox(width: 6),
-              Expanded(child: Text(st.summaryRu())),
-            ],
+  /// Значок способа: машина, паром, лодка, пешком, без дороги (компас).
+  static IconData _modeIcon(TravelMode m) => switch (m) {
+    TravelMode.car => Icons.directions_car,
+    TravelMode.ferry => Icons.directions_ferry,
+    TravelMode.boat => Icons.directions_boat,
+    TravelMode.foot => Icons.directions_walk,
+    TravelMode.offRoad => Icons.explore,
+  };
+
+  static Color _modeColor(TravelMode m) => Color(int.parse('FF${modeColorHex(m).substring(1)}', radix: 16));
+
+  /// Карточка маршрута из этапов. Свёрнута: одна строка (значки способов, итог, ▲, ✕).
+  /// Развёрнута: по строке на этап и пояснения. Нажатие на строку сворачивает/разворачивает.
+  Widget _routeCard(MultimodalRoute r) {
+    final seq = <TravelMode>[];
+    for (final st in r.stages) {
+      if (seq.isEmpty || seq.last != st.mode) seq.add(st.mode);
+    }
+    final header = InkWell(
+      onTap: () => setState(() => _cardOpen = !_cardOpen),
+      child: Row(
+        children: [
+          for (final m in seq) Icon(_modeIcon(m), size: 22, color: _modeColor(m)),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              r.summaryLinesRu().last,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
-        ),
-      Text(r.summaryLinesRu().last, style: const TextStyle(fontWeight: FontWeight.bold)),
-      const SizedBox(height: 4),
-    ];
+          Icon(_cardOpen ? Icons.expand_more : Icons.expand_less),
+          IconButton(
+            tooltip: 'Убрать маршрут',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close),
+            onPressed: _clearRoute,
+          ),
+        ],
+      ),
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        header,
+        if (_cardOpen) ...[
+          for (final st in r.stages)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Row(
+                children: [
+                  Icon(_modeIcon(st.mode), size: 20, color: _modeColor(st.mode)),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text(st.summaryRu())),
+                ],
+              ),
+            ),
+          if (_status.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(_status)),
+        ],
+      ],
+    );
   }
 
   /// Речной граф региона, где лежит цель (пакет «Реки и паромы»). null, если пакет не скачан.
@@ -1155,7 +1196,8 @@ class _MapScreenState extends State<MapScreen> {
                       _sideButton(Icons.push_pin, 'Метка', _setMark),
                       const SizedBox(height: 8),
                       _sideButton(Icons.u_turn_left, 'Вернуться', _returnToMark),
-                      if (_routeFc != null) ...[
+                      // Для маршрута из этапов кнопка ✕ в карточке; здесь только для прямой линии.
+                      if (_routeFc != null && _mm == null) ...[
                         const SizedBox(height: 8),
                         _sideButton(Icons.close, 'Убрать маршрут', _clearRoute),
                       ],
@@ -1219,8 +1261,7 @@ class _MapScreenState extends State<MapScreen> {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (_mm != null) ..._routeCardRows(_mm!),
-                            if (_status.isNotEmpty) Text(_status),
+                            if (_mm != null) _routeCard(_mm!) else Text(_status),
                           ],
                         ),
                       ),
