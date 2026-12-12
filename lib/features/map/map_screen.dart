@@ -1,8 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show Point;
-import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 
@@ -28,6 +26,7 @@ import '../ice_water/ice_water_layer.dart';
 import '../ice_water/ice_water_repository.dart';
 import '../huts/hut_edit_screen.dart';
 import '../huts/user_hut.dart';
+import 'hut_markers.dart';
 import '../packs/region_data.dart';
 import '../packs/region_manager_screen.dart';
 import '../search/search_screen.dart';
@@ -75,9 +74,8 @@ class MapLayersState {
 class _MapScreenState extends State<MapScreen> {
   static const _salt = PointsLayer(prefix: 'salt', color: '#8D6E63');
   static const _fish = PointsLayer(prefix: 'fish', color: '#1565C0');
-  static const _huts = PointsLayer(prefix: 'huts', color: '#5D4037');
-  static const _myHuts = PointsLayer(prefix: 'myhuts', color: '#E65100');
   List<Hut> _osmHuts = const [];
+  List<UserHut> _userHuts = const [];
 
   MapLibreMapController? _controller;
   OfflineStyle? _style;
@@ -313,11 +311,8 @@ class _MapScreenState extends State<MapScreen> {
     await _fish.add(c, await _fishFeatures());
     await _salt.setVisible(c, MapLayersState.saltLicks);
     await _fish.setVisible(c, MapLayersState.fishing);
-    await _addHutIcons(c);
-    await _huts.add(c, _hutFeatures(), icon: 'hut-osm');
-    await _myHuts.add(c, await _myHutFeatures(), icon: 'hut-my');
-    await _huts.setVisible(c, MapLayersState.huts);
-    await _myHuts.setVisible(c, MapLayersState.huts);
+    // Избушки рисуются виджетами поверх карты (HutMarkersOverlay), а не слоями MapLibre.
+    await _loadUserHuts();
     await c.addGeoJsonSource('search-src', _pointFc(null));
     await c.addCircleLayer(
       'search-src',
@@ -338,60 +333,30 @@ class _MapScreenState extends State<MapScreen> {
 
   bool _routedToFocus = false;
 
-  /// Значок избушки (домик) для карты: рисуем PNG из Material-иконки.
-  static Future<Uint8List> _iconPng(IconData icon, Color bg) async {
-    const size = 56.0;
-    final rec = ui.PictureRecorder();
-    final canvas = Canvas(rec);
-    canvas.drawCircle(const Offset(size / 2, size / 2), size / 2, Paint()..color = const Color(0xFFFFFFFF));
-    canvas.drawCircle(const Offset(size / 2, size / 2), size / 2 - 4, Paint()..color = bg);
-    final tp = TextPainter(textDirection: TextDirection.ltr)
-      ..text = TextSpan(
-        text: String.fromCharCode(icon.codePoint),
-        style: TextStyle(fontSize: 34, fontFamily: icon.fontFamily, package: icon.fontPackage,
-            color: const Color(0xFFFFFFFF)),
-      )
-      ..layout();
-    tp.paint(canvas, Offset((size - tp.width) / 2, (size - tp.height) / 2));
-    final img = await rec.endRecording().toImage(size.toInt(), size.toInt());
-    final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
-    return bytes!.buffer.asUint8List();
+  Future<void> _loadUserHuts() async {
+    final db = _db;
+    if (db == null) return;
+    final list = await UserHutRepository(db).all();
+    if (mounted) setState(() => _userHuts = list);
   }
 
-  Future<void> _addHutIcons(MapLibreMapController c) async {
-    try {
-      await c.addImage('hut-osm', await _iconPng(Icons.cabin, const Color(0xFF5D4037)));
-      await c.addImage('hut-my', await _iconPng(Icons.cabin, const Color(0xFFE65100)));
-    } catch (e, st) {
-      Diag.record('Карта (значки избушек)', e, st);
+  List<HutMarker> _hutMarkers() => [
+    for (var i = 0; i < _osmHuts.length; i++)
+      HutMarker(lat: _osmHuts[i].lat, lon: _osmHuts[i].lon, name: _osmHuts[i].name, mine: false, key: i),
+    for (final h in _userHuts)
+      if (h.id != null) HutMarker(lat: h.lat, lon: h.lon, name: h.name, mine: true, key: h.id!),
+  ];
+
+  Future<void> _onHutTapped(HutMarker m) async {
+    final db = _db;
+    if (db == null) return;
+    if (m.mine) {
+      final h = await UserHutRepository(db).byId(m.key);
+      if (h != null) await _open(HutEditScreen(existing: h, lat: h.lat, lon: h.lon));
+    } else if (m.key >= 0 && m.key < _osmHuts.length) {
+      await _showHut(_osmHuts[m.key]);
     }
   }
-
-  List<Map<String, Object?>> _hutFeatures() => [
-    for (var i = 0; i < _osmHuts.length; i++)
-      {
-        'type': 'Feature',
-        'id': i,
-        'properties': {'id': i, 'label': _osmHuts[i].name},
-        'geometry': {
-          'type': 'Point',
-          'coordinates': [_osmHuts[i].lon, _osmHuts[i].lat],
-        },
-      },
-  ];
-
-  Future<List<Map<String, Object?>>> _myHutFeatures() async => [
-    for (final h in await UserHutRepository(_db!).all())
-      {
-        'type': 'Feature',
-        'id': h.id,
-        'properties': {'id': h.id, 'label': h.name},
-        'geometry': {
-          'type': 'Point',
-          'coordinates': [h.lon, h.lat],
-        },
-      },
-  ];
 
   Future<void> _showHut(Hut h) async {
     await showModalBottomSheet<void>(
@@ -493,9 +458,8 @@ class _MapScreenState extends State<MapScreen> {
       await _fish.update(c, await _fishFeatures());
       await _salt.setVisible(c, MapLayersState.saltLicks);
       await _fish.setVisible(c, MapLayersState.fishing);
-      await _myHuts.update(c, await _myHutFeatures());
-      await _huts.setVisible(c, MapLayersState.huts);
-      await _myHuts.setVisible(c, MapLayersState.huts);
+      await _loadUserHuts();
+      if (mounted) setState(() {});
     } catch (e, st) {
       Diag.record('Карта (точки)', e, st);
     }
@@ -516,11 +480,6 @@ class _MapScreenState extends State<MapScreen> {
       if (s != null) {
         await _open(SaltLickEditScreen(existing: s, lat: s.lat, lon: s.lon));
       }
-    } else if (_huts.ownsLayer(layerId)) {
-      if (n >= 0 && n < _osmHuts.length) await _showHut(_osmHuts[n]);
-    } else if (_myHuts.ownsLayer(layerId)) {
-      final h = await UserHutRepository(db).byId(n);
-      if (h != null) await _open(HutEditScreen(existing: h, lat: h.lat, lon: h.lon));
     } else if (_fish.ownsLayer(layerId)) {
       final s = await FishingRepository(db).byId(n);
       if (s != null) {
@@ -704,7 +663,10 @@ class _MapScreenState extends State<MapScreen> {
               SwitchListTile(
                 title: const Text('Избушки', style: TextStyle(fontSize: 18)),
                 value: MapLayersState.huts,
-                onChanged: (v) => setLocal(() => MapLayersState.huts = v),
+                onChanged: (v) {
+                  setLocal(() => MapLayersState.huts = v);
+                  if (mounted) setState(() {});
+                },
               ),
               SwitchListTile(
                 title: const Text('Солонцы', style: TextStyle(fontSize: 18)),
@@ -946,6 +908,19 @@ class _MapScreenState extends State<MapScreen> {
                       onStyleLoadedCallback: _onStyleLoaded,
                       onMapLongClick: _onLongClick,
                     ),
+                  ),
+                ),
+                // Избушки: значки-виджеты (PNG), нажатие открывает карточку.
+                Positioned.fill(
+                  child: HutMarkersOverlay(
+                    controller: _controller,
+                    initialTarget: focus
+                        ? LatLng(widget.focusLat!, widget.focusLon!)
+                        : LatLng(widget.region.centerLat, widget.region.centerLon),
+                    initialZoom: focus ? 13 : widget.region.zoom,
+                    markers: _hutMarkers(),
+                    onTap: _onHutTapped,
+                    visible: MapLayersState.huts,
                   ),
                 ),
                 // Кнопки масштаба в правом верхнем углу карты.

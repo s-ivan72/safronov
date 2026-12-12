@@ -1,7 +1,7 @@
 name: moj_navigator
 description: "Мой Навигатор: офлайн-навигация по охотхозяйствам (Алтай, Красноярский край, Хакасия)."
 publish_to: 'none'
-version: 0.2.3+7
+version: 0.2.4+8
 
 environment:
   sdk: ^3.14.2
@@ -30,6 +30,7 @@ flutter:
     - assets/db/
     - assets/map/
     - assets/data/
+    - assets/icons/
     - assets/packs/
     - assets/glyphs/NotoSansRegular/
     - assets/glyphs/NotoSansMedium/
