@@ -31,13 +31,18 @@ import '../packs/region_data.dart';
 import '../packs/region_manager_screen.dart';
 import '../search/search_screen.dart';
 import 'sat_area.dart';
-import '../routing/route_result.dart';
 import '../routing/valhalla_service.dart';
 import '../salt_licks/salt_lick_edit_screen.dart';
 import '../salt_licks/salt_lick_repository.dart';
 import 'offline_style.dart';
 import 'points_layer.dart';
 import '../routing/route_failure.dart';
+import '../routing/multimodal/multimodal_route.dart';
+import '../routing/multimodal/planner.dart';
+import '../routing/multimodal/road_route.dart' show LatLon;
+import '../routing/multimodal/valhalla_road_router.dart';
+import '../routing/water/river_router.dart';
+import '../routing/water/water_packs.dart';
 
 /// Карта региона: офлайн-подложка (скачанный пакет или обзор из APK), границы охотугодий, лёд и вода,
 /// солонцы, места рыбалки, маршрут Valhalla.
@@ -82,6 +87,11 @@ class _MapScreenState extends State<MapScreen> {
 
   /// Текущий маршрут (линия) и отмеченный результат поиска: рисуются заново после смены вида карты.
   Map<String, dynamic>? _routeFc;
+
+  /// Текущий маршрут из этапов (карточка внизу). null: прямая или маршрута нет.
+  MultimodalRoute? _mm;
+  RiverRouter? _river;
+  String? _riverRegion;
   LatLng? _searchPt;
 
   /// Номер загрузки стиля: растёт при каждой смене вида карты (гибрид/спутник/схема).
@@ -233,6 +243,7 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _clearRoute() async {
     _routeFc = null;
+    _mm = null;
     _routeFrom = null;
     await _setSource('route-src', _empty);
     _setStatus('');
@@ -353,7 +364,16 @@ class _MapScreenState extends State<MapScreen> {
     await c.addLineLayer(
       'route-src',
       'route-line',
-      const LineLayerProperties(lineColor: '#D32F2F', lineWidth: 4),
+      LineLayerProperties(
+        // Цвет по способу этапа (см. modeColorHex).
+        lineColor: [
+          'match',
+          ['get', 'mode'],
+          for (final m in TravelMode.values) ...[m.name, modeColorHex(m)],
+          '#D32F2F',
+        ],
+        lineWidth: 5,
+      ),
     );
     await c.addGeoJsonSource('mark-src', _pointFc(_mark));
     await c.addCircleLayer(
@@ -806,10 +826,10 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  /// Маршрут пешком (Valhalla, офлайн) в точку [dest]. Старт: [from], иначе точка «отсюда»,
-  /// иначе текущее местоположение (GPS). Тайлы: общий пакет «Дороги, 5 регионов», если скачан,
-  /// иначе «Маршруты (пешком)» региона. Не получилось: прямая линия с расстоянием и азимутом
-  /// и настоящая причина в подписи (текст ошибки движка: в журнале, раздел «Маршрут»).
+  /// Мультимодальный маршрут (v0.3.0) в точку [dest]. Старт: [from], иначе точка «отсюда», иначе GPS.
+  /// Этапы подбираются сами: машина (с паромами) → лодка по реке с течением → пешком → без дороги.
+  /// Дороги: общий пакет «Дороги, 5 регионов», если скачан, иначе пакет региона. Реки: «Реки и паромы» региона цели.
+  /// Не получилось ничего: прямая линия с расстоянием и азимутом и настоящая причина в подписи.
   Future<void> _buildRoute(LatLng dest, {LatLng? from}) async {
     final c = _controller;
     if (c == null) return;
@@ -841,20 +861,33 @@ class _MapScreenState extends State<MapScreen> {
       try {
         if (_valhalla.tilesPath != tar.path) await _valhalla.init(tar.path);
         duringInit = false;
-        final RouteResult r = await _valhalla.route(
-          fromLat: start.latitude,
-          fromLon: start.longitude,
-          toLat: dest.latitude,
-          toLon: dest.longitude,
-          costing: 'pedestrian',
-        );
-        _routeFc = r.toGeoJson();
+        _setStatus('Подбираю маршрут…');
+        final river = await _riverFor(dest);
+        final sw = Stopwatch()..start();
+        final res = await MultimodalPlanner(road: ValhallaRoadRouter(_valhalla), river: river)
+            .plan(LatLon(start.latitude, start.longitude), LatLon(dest.latitude, dest.longitude));
+        final ms = sw.elapsedMilliseconds;
+        for (final f in res.failures) {
+          Diag.note('Маршрут', f);
+        }
+        if (res.straightOnly && res.failures.isNotEmpty) throw Exception(res.failures.first);
+        final route = res.best.route;
+        _mm = route;
+        _routeFc = route.toGeoJson();
         await _setSource('route-src', _routeFc!);
-        await _fitRoute([for (final pt in r.shape) LatLng(pt[1], pt[0])]);
-        Diag.note('Маршрут', 'построен по ${p.basename(tar.path)}: ${r.lengthKm.toStringAsFixed(1)} км (${ll(start)} -> ${ll(dest)})');
-        _setStatus(
-          'Пешком: ${r.lengthKm.toStringAsFixed(1).replaceAll('.', ',')} км, ~${durationRu(r.timeSeconds)}\n$straight',
+        await _fitRoute([
+          for (final st in route.stages)
+            for (final pt in st.geometry) LatLng(pt[1], pt[0]),
+        ]);
+        Diag.note(
+          'Маршрут',
+          'построен по ${p.basename(tar.path)}, реки: ${river == null ? 'нет пакета' : 'есть'}, $ms мс: '
+              '${res.best.kind}; ${route.summaryLinesRu().join('; ')} (${ll(start)} -> ${ll(dest)}); '
+              'варианты: ${res.candidates.map((x) => '${x.kind} ${durationRu(x.route.totalDurationS)}').join(', ')}',
         );
+        final notes = [for (final st in route.stages) if (st.note != null && st.mode == TravelMode.boat) st.note!];
+        final noRiver = river == null ? '\nЛодка не учитывалась: скачайте «Реки и паромы (лодка)» региона.' : '';
+        _setStatus('${notes.isEmpty ? '' : '${notes.join('\n')}\n'}$straight$noRiver');
         return;
       } catch (e, st) {
         why = classifyRouteError('$e', duringInit: duringInit, fromInPack: inPack(start), toInPack: inPack(dest));
@@ -867,12 +900,13 @@ class _MapScreenState extends State<MapScreen> {
         }
       }
     }
+    _mm = null;
     _routeFc = {
       'type': 'FeatureCollection',
       'features': [
         {
           'type': 'Feature',
-          'properties': <String, Object?>{},
+          'properties': <String, Object?>{'mode': 'offRoad'},
           'geometry': {
             'type': 'LineString',
             'coordinates': [
@@ -894,6 +928,52 @@ class _MapScreenState extends State<MapScreen> {
     };
     if (mounted) setState(() {}); // показать кнопку «Убрать маршрут»
     _setStatus('$straight\n(маршрут по дорогам не построен: ${why.textRu})$hint');
+  }
+
+  /// Карточка маршрута: по строке на этап (цветной значок, способ, км, время) и итог.
+  List<Widget> _routeCardRows(MultimodalRoute r) {
+    IconData icon(TravelMode m) => switch (m) {
+      TravelMode.car => Icons.directions_car,
+      TravelMode.ferry => Icons.directions_boat_filled,
+      TravelMode.boat => Icons.rowing,
+      TravelMode.foot => Icons.directions_walk,
+      TravelMode.offRoad => Icons.explore,
+    };
+    Color color(TravelMode m) => Color(int.parse('FF${modeColorHex(m).substring(1)}', radix: 16));
+    return [
+      for (final st in r.stages)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: Row(
+            children: [
+              Icon(icon(st.mode), size: 20, color: color(st.mode)),
+              const SizedBox(width: 6),
+              Expanded(child: Text(st.summaryRu())),
+            ],
+          ),
+        ),
+      Text(r.summaryLinesRu().last, style: const TextStyle(fontWeight: FontWeight.bold)),
+      const SizedBox(height: 4),
+    ];
+  }
+
+  /// Речной граф региона, где лежит цель (пакет «Реки и паромы»). null, если пакет не скачан.
+  Future<RiverRouter?> _riverFor(LatLng dest) async {
+    final regs = [
+      if (widget.region.containsPoint(dest.latitude, dest.longitude)) widget.region,
+      for (final r in kRegions)
+        if (r.code != widget.region.code && r.containsPoint(dest.latitude, dest.longitude)) r,
+    ];
+    for (final r in regs) {
+      if (_riverRegion == r.code && _river != null) return _river;
+      final pack = await WaterPacks.load(r.code);
+      if (pack != null) {
+        _river = RiverRouter(pack);
+        _riverRegion = r.code;
+        return _river;
+      }
+    }
+    return null;
   }
 
   void _switchRegion(Region r) {
@@ -1125,7 +1205,7 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                     ),
                   ),
-                if (_status.isNotEmpty)
+                if (_status.isNotEmpty || _mm != null)
                   Positioned(
                     // Над кнопкой «Точка», чтобы не перекрывать её.
                     left: 8,
@@ -1134,7 +1214,14 @@ class _MapScreenState extends State<MapScreen> {
                     child: Card(
                       child: Padding(
                         padding: const EdgeInsets.all(8),
-                        child: Text(_status),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (_mm != null) ..._routeCardRows(_mm!),
+                            if (_status.isNotEmpty) Text(_status),
+                          ],
+                        ),
                       ),
                     ),
                   ),

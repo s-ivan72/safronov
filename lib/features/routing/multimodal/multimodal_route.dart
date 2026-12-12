@@ -14,6 +14,15 @@ enum TravelMode {
 
   const TravelMode(this.labelRu);
   final String labelRu;
+
+  /// Место в порядке этапов. Машина и паром на одном месте: дорога может идти через несколько паромов
+  /// (машина → паром → машина).
+  int get rank => switch (this) {
+    TravelMode.car || TravelMode.ferry => 0,
+    TravelMode.boat => 1,
+    TravelMode.foot => 2,
+    TravelMode.offRoad => 3,
+  };
 }
 
 /// Скорости по умолчанию, км/ч. Это ЧЕРНОВЫЕ значения (требует проверки у Ивана),
@@ -116,14 +125,14 @@ class RouteStage {
       '${mode.labelRu}: ${distanceRu(distanceM)}, ${geo.durationRu(durationS)}';
 }
 
-/// Мультимодальный маршрут: этапы строго в порядке машина → паром → лодка → пешком → без дороги.
+/// Мультимодальный маршрут: этапы в порядке (машина и паромы) → лодка → пешком → без дороги.
 /// Один и тот же способ может идти несколькими этапами подряд (например, две паромные линии).
 class MultimodalRoute {
   MultimodalRoute(List<RouteStage> stages)
     : stages = List.unmodifiable(stages) {
     if (stages.isEmpty) throw ArgumentError('Маршрут без этапов');
     for (var i = 1; i < stages.length; i++) {
-      if (stages[i].mode.index < stages[i - 1].mode.index) {
+      if (stages[i].mode.rank < stages[i - 1].mode.rank) {
         throw ArgumentError(
           'Порядок этапов нарушен: ${stages[i - 1].mode.labelRu} → ${stages[i].mode.labelRu}',
         );

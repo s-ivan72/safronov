@@ -121,16 +121,72 @@ class RiverRouter {
     return total <= 0 ? 0 : geomM / total * e.lengthM;
   }
 
+  /// Длина «реки» ребра: связная цепочка рёбер с тем же названием, метры (без названия: само ребро).
+  late final List<double> chainLengthM = _chains();
+
+  List<double> _chains() {
+    final edges = pack.edges;
+    final parent = List<int>.generate(edges.length, (i) => i);
+    int find(int i) {
+      while (parent[i] != i) {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+      }
+      return i;
+    }
+
+    // Рёбра с одним названием, сходящиеся в узле, относятся к одной реке.
+    final byNode = <int, List<int>>{};
+    for (var i = 0; i < edges.length; i++) {
+      if (edges[i].nameIdx == 0) continue;
+      byNode.putIfAbsent(edges[i].from, () => []).add(i);
+      byNode.putIfAbsent(edges[i].to, () => []).add(i);
+    }
+    for (final list in byNode.values) {
+      for (var a = 0; a < list.length; a++) {
+        for (var b = a + 1; b < list.length; b++) {
+          if (edges[list[a]].nameIdx == edges[list[b]].nameIdx) {
+            parent[find(list[a])] = find(list[b]);
+          }
+        }
+      }
+    }
+    final sum = <int, double>{};
+    for (var i = 0; i < edges.length; i++) {
+      final r = find(i);
+      sum[r] = (sum[r] ?? 0) + edges[i].lengthM;
+    }
+    return [for (var i = 0; i < edges.length; i++) sum[find(i)]!];
+  }
+
+  /// Штраф (метры) к расстоянию до реки при выборе места на воде: крупные реки предпочтительнее
+  /// мелких ручьёв рядом. Пороги по умолчанию, требуют проверки.
+  static double majorPenaltyM(double chainM) {
+    if (chainM >= 300000) return 0;
+    if (chainM >= 100000) return 1000;
+    if (chainM >= 30000) return 3000;
+    return 6000;
+  }
+
   /// Ближайшая точка реки. null, если дальше [maxDistanceM].
-  RiverSnap? snap(double lat, double lon, {double maxDistanceM = 20000}) {
+  /// [preferMajor]: выбирать по «расстояние + штраф за мелкую реку» (см. [majorPenaltyM]).
+  RiverSnap? snap(
+    double lat,
+    double lon, {
+    double maxDistanceM = 20000,
+    bool preferMajor = false,
+  }) {
     final kx = _kx(lat);
     final qx = (lon * 1e5).round(), qy = (lat * 1e5).round();
     final pad = (maxDistanceM / _ky * 1e5).ceil();
     final padX = (maxDistanceM / kx * 1e5).ceil();
+    final maxD2 = maxDistanceM * maxDistanceM;
     RiverSnap? best;
-    var bestD2 = maxDistanceM * maxDistanceM;
+    var bestScore = double.infinity;
     for (var ei = 0; ei < pack.edges.length; ei++) {
       final e = pack.edges[ei];
+      final penalty = preferMajor ? majorPenaltyM(chainLengthM[ei]) : 0.0;
+      if (penalty >= bestScore) continue;
       for (var i = 1; i < e.lons.length; i++) {
         final x1 = e.lons[i - 1],
             y1 = e.lats[i - 1],
@@ -152,15 +208,18 @@ class RiverRouter {
         t = t.clamp(0.0, 1.0);
         final px = ax + t * dx, py = ay + t * dy;
         final d2 = px * px + py * py;
-        if (d2 < bestD2) {
-          bestD2 = d2;
+        if (d2 > maxD2) continue;
+        final d = math.sqrt(d2);
+        final score = d + penalty;
+        if (score < bestScore) {
+          bestScore = score;
           final off = _cum[ei][i - 1] + t * (_cum[ei][i] - _cum[ei][i - 1]);
           best = RiverSnap(
             ei,
             off,
             (x1 + t * (x2 - x1)) / 1e5,
             (y1 + t * (y2 - y1)) / 1e5,
-            math.sqrt(d2),
+            d,
           );
         }
       }
@@ -183,9 +242,20 @@ class RiverRouter {
     double toLat,
     double toLon, {
     double maxSnapM = 20000,
+    bool preferMajor = true,
   }) {
-    final s = snap(fromLat, fromLon, maxDistanceM: maxSnapM);
-    final t = snap(toLat, toLon, maxDistanceM: maxSnapM);
+    final s = snap(
+      fromLat,
+      fromLon,
+      maxDistanceM: maxSnapM,
+      preferMajor: preferMajor,
+    );
+    final t = snap(
+      toLat,
+      toLon,
+      maxDistanceM: maxSnapM,
+      preferMajor: preferMajor,
+    );
     if (s == null || t == null) return null;
     return routeBetween(s, t);
   }
