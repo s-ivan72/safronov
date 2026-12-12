@@ -22,6 +22,8 @@ for code, base in REGIONS.items():
     FILES[f"satellite_{code}.pmtiles"] = (code, "satellite")
     FILES[f"data_{code}.json"] = (code, "data")
     FILES[f"water_{code}.bin.gz"] = (code, "water")  # v0.3.0, отдельный предрелиз packs-water-YYYYMMDD
+# Общий пакет дорог на все 5 регионов (osmium merge выписок регионов, Valhalla 3.9.3), см. tools/data/45_valhalla_all.sh
+FILES["valhalla_all5.tar"] = ("all", "roads_all")
 
 def main():
     tag = sys.argv[1]
@@ -39,7 +41,8 @@ def main():
             "sha256": digest.split(":", 1)[1],
             "url": f"https://github.com/{REPO}/releases/download/{tag}/{a['name']}",
         })
-    packs.sort(key=lambda p: (list(REGIONS).index(p["region"]), p["layer"]))
+    order = ["all"] + list(REGIONS)
+    packs.sort(key=lambda p: (order.index(p["region"]), p["layer"]))
     out = {"version": tag.replace("packs-", ""), "packs": packs}
     with open("manifest.json", "w") as f:
         json.dump(out, f, ensure_ascii=False, indent=1)

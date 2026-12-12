@@ -86,3 +86,32 @@ const List<Region> kRegions = [
 
 Region regionByCode(String code) =>
     kRegions.firstWhere((r) => r.code == code, orElse: () => kRegions.first);
+
+/// Прямоугольник вокруг границы региона (по tools/data/boundaries/*.geojson, с запасом 0,05°).
+/// Грубая проверка «точка в регионе / вне пакета» для подписи под маршрутом.
+class GeoBox {
+  const GeoBox(this.south, this.west, this.north, this.east);
+
+  final double south;
+  final double west;
+  final double north;
+  final double east;
+
+  bool contains(double lat, double lon) => lat >= south && lat <= north && lon >= west && lon <= east;
+}
+
+const Map<String, GeoBox> kRegionBoxes = {
+  'khakassia': GeoBox(51.23, 87.81, 55.49, 91.97),
+  'altai': GeoBox(49.02, 83.88, 52.71, 89.92),
+  'altai_krai': GeoBox(50.59, 77.84, 54.50, 87.22),
+  'tyva': GeoBox(49.69, 88.74, 53.78, 99.32),
+  'krasnoyarsk': GeoBox(51.72, 84.50, 60.65, 105.56),
+};
+
+extension RegionBoxX on Region {
+  /// Попадает ли точка в прямоугольник региона.
+  bool containsPoint(double lat, double lon) => kRegionBoxes[code]?.contains(lat, lon) ?? true;
+}
+
+/// Точка внутри какого-нибудь из 5 регионов (покрытие общего пакета «Дороги, 5 регионов»).
+bool inAnyRegion(double lat, double lon) => kRegionBoxes.values.any((b) => b.contains(lat, lon));

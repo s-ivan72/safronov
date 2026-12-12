@@ -1,11 +1,32 @@
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:maplibre_gl/maplibre_gl.dart';
 
+/// Ошибки MapLibre «карта/слой/источник ещё не готовы»: бывают, когда стиль карты перезагружается
+/// (переключение гибрид/спутник/схема, возврат на карту). Не поломка: данные дорисуются после загрузки стиля.
+bool isMapNotReadyError(Object e) {
+  final code = e is PlatformException ? e.code : '';
+  if (code == 'STYLE_NOT_READY' || code == 'SOURCE_NOT_FOUND' || code == 'LAYER_NOT_FOUND_ERROR') return true;
+  final s = '$e';
+  return s.contains('STYLE_NOT_READY') || s.contains('SOURCE_NOT_FOUND') || s.contains('LAYER_NOT_FOUND');
+}
+
 /// Слой точек пользователя (солонцы, места рыбалки): кружок и подпись.
+///
+/// Помнит, добавлены ли его слои в текущий стиль карты ([present]). Пока не добавлены
+/// (стиль грузится или перезагружается), [update] и [setVisible] ничего не делают и не дают
+/// ошибок LAYER_NOT_FOUND / SOURCE_NOT_FOUND: при загрузке стиля слой добавляется заново
+/// с текущими данными и видимостью.
 class PointsLayer {
-  const PointsLayer({required this.prefix, required this.color});
+  PointsLayer({required this.prefix, required this.color});
 
   final String prefix;
   final String color;
+
+  /// Слои есть в текущем стиле карты.
+  bool present = false;
+
+  /// Стиль карты сменился: прежних слоёв больше нет.
+  void styleGone() => present = false;
 
   String get sourceId => '$prefix-src';
   String get circleId => '$prefix-circle';
@@ -25,6 +46,7 @@ class PointsLayer {
   /// [icon]: имя картинки (addImage) — значок поверх точки. Кружок под значком остаётся маленьким:
   /// если значки не рисуются (программная графика эмулятора), точку всё равно видно.
   Future<void> add(MapLibreMapController c, Iterable<Map<String, Object?>> features, {String? icon}) async {
+    present = false;
     await c.addGeoJsonSource(sourceId, collection(features));
     await c.addCircleLayer(
       sourceId,
@@ -36,6 +58,7 @@ class PointsLayer {
         circleStrokeWidth: icon == null ? 3 : 2,
       ),
     );
+    present = true;
     if (icon != null) {
       try {
         await c.addSymbolLayer(
@@ -71,11 +94,25 @@ class PointsLayer {
     }
   }
 
-  Future<void> update(MapLibreMapController c, Iterable<Map<String, Object?>> features) =>
-      c.setGeoJsonSource(sourceId, collection(features));
+  Future<void> update(MapLibreMapController c, Iterable<Map<String, Object?>> features) async {
+    if (!present) return;
+    try {
+      await c.setGeoJsonSource(sourceId, collection(features));
+    } catch (e) {
+      if (!isMapNotReadyError(e)) rethrow;
+      present = false;
+    }
+  }
 
   Future<void> setVisible(MapLibreMapController c, bool visible) async {
-    await c.setLayerVisibility(circleId, visible);
+    if (!present) return;
+    try {
+      await c.setLayerVisibility(circleId, visible);
+    } catch (e) {
+      if (!isMapNotReadyError(e)) rethrow;
+      present = false;
+      return;
+    }
     try {
       await c.setLayerVisibility(iconId, visible);
     } catch (_) {}

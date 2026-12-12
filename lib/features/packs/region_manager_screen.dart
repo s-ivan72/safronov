@@ -169,6 +169,17 @@ class _RegionManagerScreenState extends State<RegionManagerScreen> {
                         'Свободно: ${_free == null ? '?' : formatBytes(_free!)} · список ${m.version}',
                       ),
                     ),
+                    if (m.find(kAllRegionsCode, PackLayer.roadsAll) != null) ...[
+                      const ListTile(
+                        title: Text('Все 5 регионов', style: TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Text(
+                          'Один пакет дорог на все регионы: маршрут строится и через границы регионов. '
+                          'Если он скачан, отдельные «Маршруты (пешком)» по регионам не нужны.',
+                        ),
+                      ),
+                      _row(m.find(kAllRegionsCode, PackLayer.roadsAll)!),
+                      const Divider(),
+                    ],
                     for (final r in kRegions) ...[
                       ListTile(
                         title: Text(r.nameRu, style: const TextStyle(fontWeight: FontWeight.bold)),

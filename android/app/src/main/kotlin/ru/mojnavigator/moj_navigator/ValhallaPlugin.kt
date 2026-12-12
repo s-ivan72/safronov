@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.valhalla.valhalla.Valhalla
+import com.valhalla.config.models.ValhallaConfig
 import com.valhalla.valhalla.config.ValhallaConfigFactory
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
@@ -14,7 +15,7 @@ import java.util.concurrent.Executors
  * Мост Flutter <-> Valhalla (io.github.rallista:valhalla-mobile).
  *
  * Канал: ru.mojnavigator/valhalla
- *  - init(tilesTar: String)   - запускает движок на tar-экстракте тайлов
+ *  - init(tilesTar: String)   - запускает движок на tar-экстракте тайлов (пеший лимит 2000 км)
  *  - route(request: String)   - JSON запроса Valhalla /route, возвращает JSON ответа (строка)
  *  - close()                  - освобождает движок
  *
@@ -25,6 +26,11 @@ import java.util.concurrent.Executors
  * Код написан по исходникам valhalla-mobile 0.6.6 (Valhalla(context, config), routeRaw(json), close()).
  */
 class ValhallaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+    companion object {
+        /** Лимит пешего маршрута, м (по прямой между точками). Было 250 км (значение Valhalla по умолчанию). */
+        const val PEDESTRIAN_MAX_DISTANCE_M = 2_000_000
+    }
+
     private lateinit var channel: MethodChannel
     private lateinit var appContext: Context
     private val worker = Executors.newSingleThreadExecutor()
@@ -50,8 +56,8 @@ class ValhallaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                         val tar = call.argument<String>("tilesTar")
                             ?: throw IllegalArgumentException("tilesTar is required")
                         closeEngine()
-                        val config = ValhallaConfigFactory.usingTileExtract(tar)
-                        valhalla = Valhalla(appContext, config)
+                        if (!java.io.File(tar).canRead()) throw java.io.FileNotFoundException("нет файла тайлов: $tar")
+                        valhalla = Valhalla(appContext, configFor(tar))
                         reply { result.success(null) }
                     }
                     "route" -> {
@@ -82,6 +88,18 @@ class ValhallaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 reply { result.error("VALHALLA_ERROR", "${e.javaClass.name}: ${e.message}", trace) }
             }
         }
+    }
+
+    /**
+     * Конфиг по умолчанию valhalla-mobile 0.6.6, указанный на tar, с поднятым лимитом пешего маршрута:
+     * по умолчанию service_limits.pedestrian.max_distance = 250 км (проверяется по прямой между точками),
+     * из-за этого дальние пешие маршруты не строились вовсе.
+     */
+    private fun configFor(tar: String): ValhallaConfig {
+        val base = ValhallaConfigFactory.usingTileExtract(tar)
+        val limits = base.serviceLimits ?: return base
+        val ped = limits.pedestrian ?: return base
+        return base.copy(serviceLimits = limits.copy(pedestrian = ped.copy(maxDistance = PEDESTRIAN_MAX_DISTANCE_M)))
     }
 
     private fun closeEngine() {
