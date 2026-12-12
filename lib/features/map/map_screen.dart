@@ -269,7 +269,8 @@ class _MapScreenState extends State<MapScreen> {
     try {
       await _controller?.animateCamera(CameraUpdate.newLatLngBounds(
         LatLngBounds(southwest: LatLng(s, w), northeast: LatLng(n, e)),
-        left: 60, right: 60, top: 160, bottom: 200,
+        // Снизу место под карточку маршрута из этапов (она выше обычной подписи).
+        left: 60, right: 60, top: 160, bottom: _mm != null ? 60.0 + 28.0 * _mm!.stages.length + 170 : 200,
       ));
     } catch (_) {}
   }

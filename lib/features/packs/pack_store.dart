@@ -14,7 +14,7 @@ const String kManifestUrl =
     'https://github.com/s-ivan72/safronov/releases/download/$kPacksTag/manifest.json';
 
 /// «Водные пакеты» (реки с течением + паромы, v0.3.0) лежат в отдельном предрелизе со своим manifest.json.
-const String kWaterTag = 'packs-water-20261212';
+const String kWaterTag = 'packs-water-20261212-2';
 const String kWaterManifestUrl =
     'https://github.com/s-ivan72/safronov/releases/download/$kWaterTag/manifest.json';
 
