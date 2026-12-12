@@ -64,3 +64,24 @@ RouteFailure classifyRouteError(
   if (!fromInPack || !toInPack) return RouteFailure.outsidePack;
   return RouteFailure.other;
 }
+
+/// Сообщение о закрытой переправе из текста ошибки маршрута, без обёртки движка.
+/// Пример: «Exception: Объезда закрытой переправы нет (Паром: закрыта с 12.12.2026): {"error": "No path..."}»
+/// -> «Объезда закрытой переправы нет (Паром: закрыта с 12.12.2026)». null, если закрытая переправа ни при чём.
+String? closedCrossingReason(String error) {
+  var best = -1;
+  for (final marker in const ['Объезда закрытой переправы нет', 'Маршрут идёт только через закрытую переправу']) {
+    final k = error.indexOf(marker);
+    if (k >= 0 && (best < 0 || k < best)) best = k;
+  }
+  if (best < 0) return null;
+  var s = error.substring(best).trim();
+  // Хвост с ошибкой движка Valhalla («: Exception...», «: {"error"...») не показываем.
+  for (final tail in const [': Exception', ': {"', ': ValhallaError']) {
+    final t = s.indexOf(tail);
+    if (t > 0) s = s.substring(0, t);
+  }
+  s = s.trim();
+  if (s.endsWith('.')) s = s.substring(0, s.length - 1).trimRight();
+  return s;
+}

@@ -912,6 +912,7 @@ class _MapScreenState extends State<MapScreen> {
     RouteFailure why;
     // Если машина упёрлась в закрытую переправу без объезда — сказать об этом прямо.
     var closedMsg = '';
+    String? closedWhy;
     if (tar == null) {
       why = RouteFailure.noPack;
       Diag.note('Маршрут', 'не построен: нет пакета маршрутов (${ll(start)} -> ${ll(dest)})');
@@ -934,11 +935,8 @@ class _MapScreenState extends State<MapScreen> {
         final ms = sw.elapsedMilliseconds;
         for (final f in res.failures) {
           Diag.note('Маршрут', f);
-          final k = f.indexOf('Объезда закрытой переправы нет');
-          if (k >= 0 && closedMsg.isEmpty) {
-            final end = f.indexOf('): ', k);
-            closedMsg = '\n${f.substring(k, end < 0 ? f.length : end + 1)}.';
-          }
+          final cr = closedCrossingReason(f);
+          if (cr != null && closedMsg.isEmpty) closedMsg = '\n$cr.';
         }
         if (res.straightOnly && res.failures.isNotEmpty) throw Exception(res.failures.first);
         final route = res.best.route;
@@ -962,6 +960,7 @@ class _MapScreenState extends State<MapScreen> {
         return;
       } catch (e, st) {
         why = classifyRouteError('$e', duringInit: duringInit, fromInPack: inPack(start), toInPack: inPack(dest));
+        closedWhy = closedCrossingReason('$e');
         final msg = 'не построен (${why.textRu}); пакет ${p.basename(tar.path)}; '
             '${ll(start)} -> ${ll(dest)}; ошибка движка: $e';
         if (why == RouteFailure.engineFailed || why == RouteFailure.other) {
@@ -998,7 +997,11 @@ class _MapScreenState extends State<MapScreen> {
       _ => '',
     };
     if (mounted) setState(() {}); // показать кнопку «Убрать маршрут»
-    _setStatus('$straight\n(маршрут по дорогам не построен: ${why.textRu})$hint$closedMsg');
+    final reason = closedWhy ?? (closedMsg.isNotEmpty ? closedMsg.substring(1).replaceFirst(RegExp(r'\.$'), '') : null);
+    // Закрытая переправа — настоящая причина; «нет дорог и троп рядом» здесь было бы неверно.
+    _setStatus(reason != null
+        ? '$straight\n(маршрут по дорогам не построен: $reason)\nПроверьте переправу: «Переправы» или значок на карте.'
+        : '$straight\n(маршрут по дорогам не построен: ${why.textRu})$hint');
   }
 
   /// Значок способа: машина, паром, лодка, пешком, без дороги (компас).

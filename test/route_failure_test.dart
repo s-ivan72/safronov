@@ -54,4 +54,17 @@ void main() {
       expect(kRegionBoxes.containsKey(r.code), isTrue, reason: r.code);
     }
   });
+
+  test('закрытая переправа: причина без ошибки движка', () {
+    expect(
+      closedCrossingReason('Exception: Объезда закрытой переправы нет (Паром без названия: закрыта с 12.12.2026 (отметка пользователя)): {"error": "No path could be found for input"}'),
+      'Объезда закрытой переправы нет (Паром без названия: закрыта с 12.12.2026 (отметка пользователя))',
+    );
+    expect(
+      closedCrossingReason('Exception: Маршрут идёт только через закрытую переправу: Паром: закрыта с 01.12.2026 (газета)'),
+      'Маршрут идёт только через закрытую переправу: Паром: закрыта с 01.12.2026 (газета)',
+    );
+    expect(closedCrossingReason('{"error": "No path could be found for input"}'), isNull);
+  });
+
 }
