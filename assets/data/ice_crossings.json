@@ -123,7 +123,12 @@
      "url": "https://krsk.aif.ru/society/v-motyginskom-okruge-otkryli-ledovuyu-perepravu-gruzopodemnostyu-5-tonn",
      "verified": true
     }
-   ]
+   ],
+   "lat": 58.0072,
+   "lon": 94.09782,
+   "coordVerified": false,
+   "coordMethod": "OSM: ближайшая точка реки «Тасеева» к н.п. «Первомайск» (n961672856, 1.0 км); мест с таким названием в регионе: 1. Требует проверки на месте.",
+   "nearFerry": "без названия (3.1 км)"
   },
   {
    "id": "kr-angara-rybnoe",
@@ -143,7 +148,12 @@
      "url": "https://krasnoyarskmedia.ru/news/2362738/",
      "verified": false
     }
-   ]
+   ],
+   "lat": 58.12649,
+   "lon": 94.52182,
+   "coordVerified": false,
+   "coordMethod": "OSM: ближайшая точка реки «Ангара» к н.п. «Рыбное» (n961672594, 0.8 км); мест с таким названием в регионе: 2. Требует проверки на месте.",
+   "nearFerry": "без названия (1.2 км)"
   },
   {
    "id": "kr-enisey-yuzhakovo",
@@ -163,7 +173,11 @@
      "url": "https://krasnoyarskmedia.ru/news/2453010/",
      "verified": false
     }
-   ]
+   ],
+   "lat": 58.36859,
+   "lon": 92.43081,
+   "coordVerified": false,
+   "coordMethod": "OSM: ближайшая точка реки «Енисей» к н.п. «Южаково» (n966717478, 0.9 км); мест с таким названием в регионе: 1. Требует проверки на месте."
   },
   {
    "id": "ty-enisey-eylig-khem",
@@ -183,7 +197,12 @@
      "url": "https://www.mk-tuva.ru/social/2026/12/06/v-tuve-zarabotala-ledovaya-pereprava-cherez-enisey-u-sela-eylig-khem.html",
      "verified": true
     }
-   ]
+   ],
+   "lat": 51.57783,
+   "lon": 92.93993,
+   "coordVerified": false,
+   "coordMethod": "OSM: середина паромной линии «Шагонар - Эйлиг-Хем» (way 232150711); название совпадает с источником. Требует проверки на месте.",
+   "nearFerry": "Шагонар - Эйлиг-Хем (0 км)"
   },
   {
    "id": "ty-belbey",
@@ -212,7 +231,12 @@
      "url": "https://tuva-news.ru/incident/2025/04/03/1699.html",
      "verified": true
     }
-   ]
+   ],
+   "lat": 51.28432,
+   "lon": 95.7722,
+   "coordVerified": false,
+   "coordMethod": "OSM: ближайшая точка реки «Малый Енисей» к н.п. «Бельбей» (n3198222490, 0.3 км); мест с таким названием в регионе: 1. Требует проверки на месте.",
+   "nearFerry": "без названия (2.3 км)"
   },
   {
    "id": "ty-ust-buren",
@@ -232,7 +256,12 @@
      "url": "https://tuva-news.ru/incident/2025/04/03/1699.html",
      "verified": true
     }
-   ]
+   ],
+   "lat": 51.45011,
+   "lon": 95.60309,
+   "coordVerified": false,
+   "coordMethod": "OSM: середина паромной линии «Сарыг-Сеп - Балгазын» (way 192663535); название совпадает с источником. Требует проверки на месте.",
+   "nearFerry": "Сарыг-Сеп - Балгазын (0 км)"
   },
   {
    "id": "ra-barangol",
@@ -252,7 +281,12 @@
      "url": "https://www.gorno-altaisk.info/news/175124",
      "verified": true
     }
-   ]
+   ],
+   "lat": 51.67934,
+   "lon": 85.7774,
+   "coordVerified": false,
+   "coordMethod": "OSM: ближайшая точка реки «Катунь» к н.п. «Барангол» (n492163945, 0.3 км); мест с таким названием в регионе: 1. Требует проверки на месте.",
+   "nearFerry": "без названия (0.0 км)"
   },
   {
    "id": "ra-kanachak",
@@ -272,7 +306,12 @@
      "url": "https://www.gorno-altaisk.info/news/175124",
      "verified": true
     }
-   ]
+   ],
+   "lat": 52.45657,
+   "lon": 86.73059,
+   "coordVerified": false,
+   "coordMethod": "OSM: ближайшая точка реки «Бия» к н.п. «Каначак» (n1447746238, 0.2 км); мест с таким названием в регионе: 1. Требует проверки на месте.",
+   "nearFerry": "Моторка (0.6 км)"
   },
   {
    "id": "ra-daybovo",
@@ -292,7 +331,11 @@
      "url": "https://www.gorno-altaisk.info/news/175124",
      "verified": true
     }
-   ]
+   ],
+   "lat": 52.37647,
+   "lon": 86.90552,
+   "coordVerified": false,
+   "coordMethod": "OSM: ближайшая точка реки «Бия» к н.п. «Дайбово» (n1447746227, 0.3 км); мест с таким названием в регионе: 1. Требует проверки на месте."
   },
   {
    "id": "ra-katanda",
@@ -312,7 +355,11 @@
      "url": "https://www.gorno-altaisk.info/news/175124",
      "verified": true
     }
-   ]
+   ],
+   "lat": 50.14464,
+   "lon": 86.17052,
+   "coordVerified": false,
+   "coordMethod": "OSM: ближайшая точка реки «Катунь» к н.п. «Катанда» (n765684346, 2.0 км); мест с таким названием в регионе: 1. Требует проверки на месте."
   },
   {
    "id": "ra-krasnoyarka",
@@ -341,7 +388,11 @@
      "url": "https://tolknews.ru/respaltay/obsestvo/212566-gde-v-respublike-altay-rabotayut-ledovie-perepravi-v-marte-goda",
      "verified": true
     }
-   ]
+   ],
+   "lat": 50.31376,
+   "lon": 85.29254,
+   "coordVerified": false,
+   "coordMethod": "OSM: ближайшая точка реки «Кокса» к н.п. «Красноярка» (n6020021529, 0.4 км); мест с таким названием в регионе: 2. Требует проверки на месте."
   },
   {
    "id": "ak-kamen-ob",
@@ -361,7 +412,12 @@
      "url": "https://www.bankfax.ru/news/164694/",
      "verified": true
     }
-   ]
+   ],
+   "lat": 53.79552,
+   "lon": 81.3587,
+   "coordVerified": false,
+   "coordMethod": "OSM: ближайшая точка реки «Обь» к н.п. «Камень-на-Оби» (n278992054, 0.5 км); мест с таким названием в регионе: 1. Требует проверки на месте.",
+   "nearFerry": "большой паром Камень-Островная (0.1 км)"
   },
   {
    "id": "kh-arbaty-kharachul",
@@ -373,7 +429,12 @@
    "responsible": "ГУП РХ «Таштыпское ДРСУ» (раньше)",
    "historical": true,
    "note": "По 19rusinfo, официальных ледовых переправ в Хакасии сейчас нет; эту открывали «несколько лет назад». Дата публикации не установлена (требует проверки).",
-   "events": []
+   "events": [],
+   "lat": 52.70131,
+   "lon": 90.28174,
+   "coordVerified": false,
+   "coordMethod": "OSM: ближайшая точка реки «Абакан» к н.п. «Арбаты» (n1782351913, 0.5 км); мест с таким названием в регионе: 1. Требует проверки на месте.",
+   "nearFerry": "без названия (0.6 км)"
   }
  ]
 }

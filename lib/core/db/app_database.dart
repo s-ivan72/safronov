@@ -4,12 +4,15 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../app/regions.dart';
 import '../../features/crossings/crossing_marks.dart' show kCrossingMarksDdl;
+import '../../features/huts/hut_catalog.dart' show kHutCatalogDdl;
 
 /// Локальная БД приложения (SQLite). Схема лежит в assets/db/schema.sql.
 ///
 /// Версии схемы:
 ///  1: исходная схема (schema.sql).
-///  4: отметки «переправа открыта/закрыта с даты» (crossing_marks, очередь синхронизации).
+///  4–10: зарезервированы для ветки main (0.2.x), см. docs/db-migrations.md.
+///  11: отметки «переправа открыта/закрыта с даты» (crossing_marks, очередь синхронизации) — v0.3.0.
+///  12: каталог избушек: отчёты, отзывы, фото (hut_reports, hut_reviews, hut_photos) — v0.3.0.
 ///  2: солонцы и места рыбалки пользователя (поля seasons/note/updated_at у fishing_spots),
 ///     триггеры солонцов и рыбалки убраны: индексы (R-tree, FTS5) обновляет код и только
 ///     если эти модули есть в SQLite устройства. Так запись не ломается на старых Android,
@@ -19,7 +22,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 4;
+  static const int schemaVersion = 12;
 
   static AppDatabase? _instance;
 
@@ -54,12 +57,14 @@ class AppDatabase {
           await createV1(db, await loadSchema());
           if (v >= 2) await migrateToV2(db);
           if (v >= 3) await migrateToV3(db);
-          if (v >= 4) await migrateToV4(db);
+          if (v >= 11) await migrateToV11(db);
+          if (v >= 12) await migrateToV12(db);
         },
         onUpgrade: (db, oldV, newV) async {
           if (oldV < 2 && newV >= 2) await migrateToV2(db);
           if (oldV < 3 && newV >= 3) await migrateToV3(db);
-          if (oldV < 4 && newV >= 4) await migrateToV4(db);
+          if (oldV < 11 && newV >= 11) await migrateToV11(db);
+          if (oldV < 12 && newV >= 12) await migrateToV12(db);
         },
       ),
     );
@@ -159,12 +164,23 @@ class AppDatabase {
     );
   }
 
-  /// Миграция 3 -> 4: отметки пользователей о переправах (sync_status = 'pending' до сервера).
-  static Future<void> migrateToV4(DatabaseExecutor db) async {
+  /// Миграция -> 11 (v0.3.0): отметки пользователей о переправах (sync_status = 'pending' до сервера).
+  /// Все миграции v0.3.0 повторяемы (IF NOT EXISTS): безопасно, даже если main займёт номера 4–10.
+  static Future<void> migrateToV11(DatabaseExecutor db) async {
     await db.execute(kCrossingMarksDdl);
     await db.execute('CREATE INDEX IF NOT EXISTS idx_crossing_marks_key ON crossing_marks(crossing_key)');
     await db.execute(
-      "INSERT OR REPLACE INTO data_meta(key, value) VALUES ('schema_version', '4')",
+      "INSERT OR REPLACE INTO data_meta(key, value) VALUES ('schema_version', '11')",
+    );
+  }
+
+  /// Миграция -> 12 (v0.3.0): каталог избушек.
+  static Future<void> migrateToV12(DatabaseExecutor db) async {
+    for (final s in kHutCatalogDdl) {
+      await db.execute(s);
+    }
+    await db.execute(
+      "INSERT OR REPLACE INTO data_meta(key, value) VALUES ('schema_version', '12')",
     );
   }
 

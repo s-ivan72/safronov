@@ -27,6 +27,9 @@ class RoadPiece {
   final double distanceM;
   final double durationS;
 
+  /// Пояснение к куску (для парома: состояние переправы и откуда оно известно).
+  String? note;
+
   /// Точки [lon, lat].
   final List<List<double>> shape;
 }
@@ -120,6 +123,7 @@ class RoadRoute {
           distanceM: p.distanceM,
           durationS: p.durationS,
           geometry: p.shape,
+          note: p.note,
         ),
   ];
 }
@@ -132,6 +136,7 @@ Map<String, dynamic> valhallaRequest(
   LatLon b,
   RoadProfile p, {
   DefaultSpeeds speeds = const DefaultSpeeds(),
+  List<List<List<double>>> excludePolygons = const [],
 }) => {
   'locations': [
     {'lat': a.lat, 'lon': a.lon},
@@ -146,10 +151,13 @@ Map<String, dynamic> valhallaRequest(
           'pedestrian': {'walking_speed': speeds.footKmh, 'use_ferry': 0},
         },
   'directions_options': {'language': 'ru-RU'},
+  // Закрытые переправы: маленькие квадраты вокруг середины паромной линии ([lon, lat]).
+  if (excludePolygons.isNotEmpty) 'exclude_polygons': excludePolygons,
 };
 
 /// Кто строит маршруты по дорогам (на телефоне: Valhalla; в тестах: заглушка).
 abstract class RoadRouter {
   /// Бросает исключение, если маршрута нет.
-  Future<RoadRoute> route(LatLon a, LatLon b, RoadProfile profile);
+  /// [excludePolygons]: области, через которые ехать нельзя (кольца точек [lon, lat]).
+  Future<RoadRoute> route(LatLon a, LatLon b, RoadProfile profile, {List<List<List<double>>> excludePolygons = const []});
 }

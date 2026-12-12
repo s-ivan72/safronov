@@ -12,8 +12,8 @@ class ValhallaRoadRouter implements RoadRouter {
   final DefaultSpeeds speeds;
 
   @override
-  Future<RoadRoute> route(LatLon a, LatLon b, RoadProfile profile) async {
-    final raw = await service.routeRaw(jsonEncode(valhallaRequest(a, b, profile, speeds: speeds)));
+  Future<RoadRoute> route(LatLon a, LatLon b, RoadProfile profile, {List<List<List<double>>> excludePolygons = const []}) async {
+    final raw = await service.routeRaw(jsonEncode(valhallaRequest(a, b, profile, speeds: speeds, excludePolygons: excludePolygons)));
     return RoadRoute.fromValhallaJson(raw, ferryKmh: speeds.ferryKmh);
   }
 }

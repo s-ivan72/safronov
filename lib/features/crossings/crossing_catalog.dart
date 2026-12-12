@@ -54,7 +54,7 @@ class CrossingEvent {
 
 /// Ледовая переправа из собранного вручную набора (assets/data/ice_crossings.json).
 class IceCrossing {
-  const IceCrossing({required this.id, required this.region, required this.name, required this.river, required this.district, required this.responsible, required this.events, this.road, this.note, this.historical = false});
+  const IceCrossing({required this.id, required this.region, required this.name, required this.river, required this.district, required this.responsible, required this.events, this.road, this.note, this.historical = false, this.lat, this.lon, this.coordMethod, this.nearFerry});
 
   final String id;
   final String region;
@@ -66,6 +66,12 @@ class IceCrossing {
   final List<CrossingEvent> events;
   final String? note;
   final bool historical;
+
+  /// Координаты из OSM (см. tools/data/60_ice_crossings_coords.py): всегда «требует проверки», null = не найдено.
+  final double? lat;
+  final double? lon;
+  final String? coordMethod;
+  final String? nearFerry;
 
   /// Ключ для отметок пользователя.
   String get key => 'ice:$id';
@@ -80,6 +86,10 @@ class IceCrossing {
         responsible: j['responsible'] as String,
         note: j['note'] as String?,
         historical: j['historical'] as bool? ?? false,
+        lat: (j['lat'] as num?)?.toDouble(),
+        lon: (j['lon'] as num?)?.toDouble(),
+        coordMethod: j['coordMethod'] as String?,
+        nearFerry: j['nearFerry'] as String?,
         events: [for (final e in (j['events'] as List)) CrossingEvent.fromJson(e as Map<String, dynamic>)],
       );
 

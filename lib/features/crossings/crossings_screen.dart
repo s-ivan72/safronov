@@ -4,9 +4,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/regions.dart';
 import '../../core/db/app_database.dart';
+import '../routing/water/water_pack.dart';
 import '../routing/water/water_packs.dart';
 import 'crossing_catalog.dart';
 import 'crossing_marks.dart';
+import 'crossing_status.dart';
 
 /// Переправы региона: ледовые (из собранного набора с источниками) и паромы из OSM (водный пакет).
 /// По каждой можно отметить «открыта/закрыта с даты»; отметка хранится в телефоне и ждёт отправки на сервер.
@@ -22,7 +24,8 @@ class CrossingsScreen extends StatefulWidget {
 class _CrossingsScreenState extends State<CrossingsScreen> {
   CrossingCatalog? _cat;
   CrossingMarkRepository? _repo;
-  List<String> _ferries = const [];
+  /// Паромы OSM региона: ключ отметок → название.
+  List<(String, String)> _ferries = const [];
   bool _waterMissing = false;
   final Map<String, CrossingMark?> _marks = {};
 
@@ -37,11 +40,10 @@ class _CrossingsScreenState extends State<CrossingsScreen> {
     final db = await AppDatabase.open();
     final repo = CrossingMarkRepository(db.db);
     final pack = await WaterPacks.load(widget.region.code);
-    final names = <String>{
-      for (final f in pack?.ferries ?? const []) f.name.trim().isEmpty ? 'Паром без названия' : f.name.trim(),
-    }.toList()
-      ..sort();
-    final keys = [for (final c in cat.crossingsIn(widget.region.code)) c.key, for (final n in names) _osmKey(n)];
+    final names = <(String, String)>[
+      for (final f in pack?.ferries ?? const <FerryLine>[]) (ferryKey(widget.region.code, f), ferryTitle(f)),
+    ]..sort((a, b) => a.$2.compareTo(b.$2));
+    final keys = [for (final c in cat.crossingsIn(widget.region.code)) c.key, for (final n in names) n.$1];
     for (final k in keys) {
       _marks[k] = await repo.latestFor(k);
     }
@@ -53,8 +55,6 @@ class _CrossingsScreenState extends State<CrossingsScreen> {
       _waterMissing = pack == null;
     });
   }
-
-  String _osmKey(String name) => 'osm:${widget.region.code}:$name';
 
   Future<void> _open({required String key, required String title, IceCrossing? ice}) async {
     await showModalBottomSheet<void>(
@@ -98,9 +98,9 @@ class _CrossingsScreenState extends State<CrossingsScreen> {
                 for (final n in _ferries)
                   ListTile(
                     leading: const Icon(Icons.directions_ferry),
-                    title: Text(n),
-                    subtitle: Text(_subtitle(null, _marks[_osmKey(n)])),
-                    onTap: () => _open(key: _osmKey(n), title: n),
+                    title: Text(n.$2),
+                    subtitle: Text('${_subtitle(null, _marks[n.$1])}\n${n.$1.split(':').last}'),
+                    onTap: () => _open(key: n.$1, title: n.$2),
                   ),
                 Padding(
                   padding: const EdgeInsets.all(16),
@@ -187,6 +187,8 @@ class _CrossingCardState extends State<CrossingCard> {
           children: [
             Text(widget.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
             if (ice != null) Text([ice.district, if (ice.road != null) ice.road!].join(', ')),
+            if (ice != null)
+              Text(ice.lat == null ? 'Координат нет: на карте не показана' : 'Точка на карте: ${ice.lat}, ${ice.lon} — ${ice.coordMethod ?? ''}', style: const TextStyle(fontSize: 12, color: Color(0xFFB71C1C))),
             if (ice?.note != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(ice!.note!)),
             const SizedBox(height: 12),
             const Text('Отметки пользователей', style: bold),

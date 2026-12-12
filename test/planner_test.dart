@@ -23,7 +23,7 @@ class FakeRoad implements RoadRouter {
   final calls = <String>[];
 
   @override
-  Future<RoadRoute> route(LatLon a, LatLon b, RoadProfile p) async {
+  Future<RoadRoute> route(LatLon a, LatLon b, RoadProfile p, {List<List<List<double>>> excludePolygons = const []}) async {
     calls.add('${p.name} $a @b');
     final maxLon = p == RoadProfile.car ? carMaxLon : footMaxLon;
     if (a.lon > maxLon) {
@@ -466,11 +466,11 @@ class _HttpValhalla implements RoadRouter {
   final _c = HttpClient();
   int calls = 0;
   @override
-  Future<RoadRoute> route(LatLon a, LatLon b, RoadProfile p) async {
+  Future<RoadRoute> route(LatLon a, LatLon b, RoadProfile p, {List<List<List<double>>> excludePolygons = const []}) async {
     calls++;
     final req = await _c.post('127.0.0.1', 8002, '/route');
     req.headers.contentType = ContentType.json;
-    final bytes = utf8.encode(jsonEncode(valhallaRequest(a, b, p)));
+    final bytes = utf8.encode(jsonEncode(valhallaRequest(a, b, p, excludePolygons: excludePolygons)));
     req.contentLength = bytes.length;
     req.add(bytes);
     final resp = await req.close();

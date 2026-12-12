@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/ui/common.dart';
+import 'hut_catalog.dart' show userHutKey;
+import 'hut_catalog_section.dart';
 import 'user_hut.dart';
 
 /// «Добавить избушку»: название, заметка, координаты (точка на карте или GPS).
@@ -108,6 +110,7 @@ class _HutEditScreenState extends State<HutEditScreen> {
           const SizedBox(height: 16),
           FilledButton(onPressed: _save, child: const Text('Сохранить', style: TextStyle(fontSize: 18))),
           if (widget.existing != null) TextButton(onPressed: _delete, child: const Text('Удалить')),
+          if (widget.existing?.id != null) HutCatalogSection(hutKey: userHutKey(widget.existing!.id!)),
         ],
       ),
     );

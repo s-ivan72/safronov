@@ -26,7 +26,15 @@ import '../ice_water/ice_water_layer.dart';
 import '../ice_water/ice_water_repository.dart';
 import '../huts/hut_edit_screen.dart';
 import '../huts/user_hut.dart';
+import '../huts/hut_catalog.dart' show osmHutKey;
+import '../huts/hut_catalog_section.dart';
 import 'hut_markers.dart';
+import 'crossing_markers.dart';
+import '../crossings/crossing_catalog.dart';
+import '../crossings/crossing_marks.dart';
+import '../crossings/crossing_status.dart';
+import '../crossings/crossings_screen.dart' show CrossingCard;
+import '../routing/water/water_pack.dart';
 import '../packs/region_data.dart';
 import '../packs/region_manager_screen.dart';
 import '../search/search_screen.dart';
@@ -101,6 +109,10 @@ class _MapScreenState extends State<MapScreen> {
   int _styleGen = 0;
   final Set<String> _quietLogged = {};
   List<UserHut> _userHuts = const [];
+
+  /// Переправы (ледовые из набора и паромы OSM) с состоянием: для карты и маршрута.
+  List<KnownCrossing> _crossings = const [];
+  CrossingCatalog? _crossCat;
 
   MapLibreMapController? _controller;
   OfflineStyle? _style;
@@ -407,6 +419,7 @@ class _MapScreenState extends State<MapScreen> {
     await _fish.setVisible(c, MapLayersState.fishing);
     // Избушки рисуются виджетами поверх карты (HutMarkersOverlay), а не слоями MapLibre.
     await _loadUserHuts();
+    await _loadCrossings();
     await c.addGeoJsonSource('search-src', _pointFc(_searchPt));
     await c.addCircleLayer(
       'search-src',
@@ -435,6 +448,44 @@ class _MapScreenState extends State<MapScreen> {
     if (mounted) setState(() => _userHuts = list);
   }
 
+  /// Переправы региона карты и регионов, чьи водные пакеты уже загружены (старт/цель маршрута).
+  Future<void> _loadCrossings({Iterable<String> extraRegions = const []}) async {
+    final db = _db;
+    if (db == null) return;
+    try {
+      _crossCat ??= CrossingCatalog.parse(await rootBundle.loadString('assets/data/ice_crossings.json'));
+      final packs = <String, WaterPack>{};
+      for (final code in {widget.region.code, ...extraRegions}) {
+        final pk = await WaterPacks.load(code);
+        if (pk != null) packs[code] = pk;
+      }
+      final repo = CrossingMarkRepository(db.db);
+      final list = await buildKnownCrossings(catalog: _crossCat!, packs: packs, latestMark: repo.latestFor);
+      if (mounted) setState(() => _crossings = list);
+    } catch (e, st) {
+      Diag.record('Карта (переправы)', e, st);
+    }
+  }
+
+  Future<void> _onCrossingTapped(KnownCrossing k) async {
+    final db = _db;
+    final cat = _crossCat;
+    if (db == null || cat == null) return;
+    final region = k.ice?.region ?? k.key.split(':')[1];
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => CrossingCard(
+        crossingKey: k.key,
+        title: k.title,
+        ice: k.ice,
+        authorities: cat.authoritiesIn(region),
+        repo: CrossingMarkRepository(db.db),
+      ),
+    );
+    await _loadCrossings(extraRegions: {for (final c in _crossings) c.ice?.region ?? c.key.split(':')[1]});
+  }
+
   List<HutMarker> _hutMarkers() => [
     for (var i = 0; i < _osmHuts.length; i++)
       HutMarker(lat: _osmHuts[i].lat, lon: _osmHuts[i].lon, name: _osmHuts[i].name, mine: false, key: i),
@@ -456,8 +507,9 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _showHut(Hut h) async {
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -484,6 +536,7 @@ class _MapScreenState extends State<MapScreen> {
                 icon: const Icon(Icons.flag, color: Color(0xFFD32F2F)),
                 label: const Text('Маршрут сюда', style: TextStyle(fontSize: 17)),
               ),
+              HutCatalogSection(hutKey: osmHutKey(h)),
             ],
           ),
         ),
@@ -857,6 +910,8 @@ class _MapScreenState extends State<MapScreen> {
         combined ? inAnyRegion(q.latitude, q.longitude) : widget.region.containsPoint(q.latitude, q.longitude);
 
     RouteFailure why;
+    // Если машина упёрлась в закрытую переправу без объезда — сказать об этом прямо.
+    var closedMsg = '';
     if (tar == null) {
       why = RouteFailure.noPack;
       Diag.note('Маршрут', 'не построен: нет пакета маршрутов (${ll(start)} -> ${ll(dest)})');
@@ -867,12 +922,23 @@ class _MapScreenState extends State<MapScreen> {
         duringInit = false;
         _setStatus('Подбираю маршрут…');
         final river = await _riverFor(dest);
+        // Переправы старта и цели: закрытые не используются, у паромов в этапах пишется состояние.
+        await _loadCrossings(extraRegions: [
+          for (final r in kRegions)
+            if (r.containsPoint(start.latitude, start.longitude) || r.containsPoint(dest.latitude, dest.longitude)) r.code,
+        ]);
+        final guard = CrossingGuard(ValhallaRoadRouter(_valhalla), _crossings);
         final sw = Stopwatch()..start();
-        final res = await MultimodalPlanner(road: ValhallaRoadRouter(_valhalla), river: river)
+        final res = await MultimodalPlanner(road: guard, river: river)
             .plan(LatLon(start.latitude, start.longitude), LatLon(dest.latitude, dest.longitude));
         final ms = sw.elapsedMilliseconds;
         for (final f in res.failures) {
           Diag.note('Маршрут', f);
+          final k = f.indexOf('Объезда закрытой переправы нет');
+          if (k >= 0 && closedMsg.isEmpty) {
+            final end = f.indexOf('): ', k);
+            closedMsg = '\n${f.substring(k, end < 0 ? f.length : end + 1)}.';
+          }
         }
         if (res.straightOnly && res.failures.isNotEmpty) throw Exception(res.failures.first);
         final route = res.best.route;
@@ -888,11 +954,11 @@ class _MapScreenState extends State<MapScreen> {
           'Маршрут',
           'построен по ${p.basename(tar.path)}, реки: ${river == null ? 'нет пакета' : 'есть'}, $ms мс: '
               '${res.best.kind}; ${route.summaryLinesRu().join('; ')} (${ll(start)} -> ${ll(dest)}); '
-              'варианты: ${res.candidates.map((x) => '${x.kind} ${durationRu(x.route.totalDurationS)}').join(', ')}',
+              'объезд закрытых переправ: ${guard.avoided}; варианты: ${res.candidates.map((x) => '${x.kind} ${durationRu(x.route.totalDurationS)}').join(', ')}',
         );
         final notes = [for (final st in route.stages) if (st.note != null && st.mode == TravelMode.boat) st.note!];
         final noRiver = river == null ? '\nЛодка не учитывалась: скачайте «Реки и паромы (лодка)» региона.' : '';
-        _setStatus('${notes.isEmpty ? '' : '${notes.join('\n')}\n'}$straight$noRiver');
+        _setStatus('${notes.isEmpty ? '' : '${notes.join('\n')}\n'}$straight$noRiver$closedMsg');
         return;
       } catch (e, st) {
         why = classifyRouteError('$e', duringInit: duringInit, fromInPack: inPack(start), toInPack: inPack(dest));
@@ -932,7 +998,7 @@ class _MapScreenState extends State<MapScreen> {
       _ => '',
     };
     if (mounted) setState(() {}); // показать кнопку «Убрать маршрут»
-    _setStatus('$straight\n(маршрут по дорогам не построен: ${why.textRu})$hint');
+    _setStatus('$straight\n(маршрут по дорогам не построен: ${why.textRu})$hint$closedMsg');
   }
 
   /// Значок способа: машина, паром, лодка, пешком, без дороги (компас).
@@ -989,7 +1055,16 @@ class _MapScreenState extends State<MapScreen> {
                 children: [
                   Icon(_modeIcon(st.mode), size: 20, color: _modeColor(st.mode)),
                   const SizedBox(width: 6),
-                  Expanded(child: Text(st.summaryRu())),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(st.summaryRu()),
+                        if (st.mode == TravelMode.ferry && st.note != null)
+                          Text(st.note!, style: TextStyle(fontSize: 12, color: st.note!.contains('закрыта') ? const Color(0xFFC62828) : const Color(0xFF424242))),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1152,6 +1227,18 @@ class _MapScreenState extends State<MapScreen> {
                     markers: _hutMarkers(),
                     onTap: _onHutTapped,
                     visible: MapLayersState.huts,
+                  ),
+                ),
+                // Переправы: значки с цветом состояния, нажатие открывает карточку переправы.
+                Positioned.fill(
+                  child: CrossingMarkersOverlay(
+                    controller: _controller,
+                    initialTarget: focus
+                        ? LatLng(widget.focusLat!, widget.focusLon!)
+                        : LatLng(widget.region.centerLat, widget.region.centerLon),
+                    initialZoom: focus ? 13 : widget.region.zoom,
+                    crossings: _crossings,
+                    onTap: _onCrossingTapped,
                   ),
                 ),
                 // Кнопки масштаба в правом верхнем углу карты.
