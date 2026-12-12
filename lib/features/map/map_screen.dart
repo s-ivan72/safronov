@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:math' show Point;
 
 import 'package:flutter/gestures.dart';
@@ -288,7 +289,24 @@ class _MapScreenState extends State<MapScreen> {
     _setStatus('Вы здесь: ${ll.latitude.toStringAsFixed(5)}, ${ll.longitude.toStringAsFixed(5)}');
   }
 
-  /// Показать весь маршрут на экране.
+  final GlobalKey _mapKey = GlobalKey();
+  final GlobalKey _cardKey = GlobalKey();
+
+  /// Масштаб карты (плитки 512 px), при котором прямоугольник [s,w,n,e] помещается в область w×h px.
+  static double _zoomForBounds(double s, double w, double n, double e, double wPx, double hPx) {
+    double mercY(double lat) {
+      final r = lat * math.pi / 180;
+      return (1 - math.log(math.tan(r) + 1 / math.cos(r)) / math.pi) / 2;
+    }
+    final dx = ((e - w) / 360).abs().clamp(1e-9, 1.0);
+    final dy = (mercY(s) - mercY(n)).abs().clamp(1e-9, 1.0);
+    final zx = math.log(wPx / (512 * dx)) / math.ln2;
+    final zy = math.log(hPx / (512 * dy)) / math.ln2;
+    return math.max(3.0, math.min(16.0, math.min(zx, zy)));
+  }
+
+  /// Показать весь маршрут на экране. Границы считаются в Dart по всем точкам (хоть тысячи),
+  /// отступ снизу берётся из реальной высоты карточки маршрута и не даёт области стать слишком узкой.
   Future<void> _fitRoute(List<LatLng> pts) async {
     if (pts.length < 2) return;
     var s = 90.0, w = 180.0, n = -90.0, e = -180.0;
@@ -298,13 +316,51 @@ class _MapScreenState extends State<MapScreen> {
       w = p.longitude < w ? p.longitude : w;
       e = p.longitude > e ? p.longitude : e;
     }
+    // Дать карточке построиться, чтобы измерить её высоту.
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+    } catch (_) {}
+    if (!mounted) return;
+    double mapH = MediaQuery.sizeOf(context).height, mapW = MediaQuery.sizeOf(context).width;
+    var bottom = 110.0; // место под кнопку «Точка» и подпись
+    try {
+      final mapBox = _mapKey.currentContext?.findRenderObject() as RenderBox?;
+      if (mapBox != null && mapBox.hasSize) {
+        mapH = mapBox.size.height;
+        mapW = mapBox.size.width;
+        final cardBox = _cardKey.currentContext?.findRenderObject() as RenderBox?;
+        if (cardBox != null && cardBox.attached && cardBox.hasSize) {
+          final top = cardBox.localToGlobal(Offset.zero, ancestor: mapBox).dy;
+          bottom = (mapH - top) + 24;
+        }
+      }
+    } catch (err, st) {
+      Diag.note('Карта', 'Не удалось измерить карточку маршрута для охвата: $err\n$st');
+    }
+    const top = 110.0, side = 40.0;
+    // Свободная область должна остаться не меньше 30 % высоты карты.
+    final maxSum = mapH * 0.7;
+    if (top + bottom > maxSum) bottom = math.max(60.0, maxSum - top);
+    final bounds = LatLngBounds(southwest: LatLng(s, w), northeast: LatLng(n, e));
+    // ignore: avoid_print
     try {
       await _controller?.animateCamera(CameraUpdate.newLatLngBounds(
-        LatLngBounds(southwest: LatLng(s, w), northeast: LatLng(n, e)),
-        // Снизу место под карточку маршрута из этапов (она выше обычной подписи).
-        left: 60, right: 60, top: 240, bottom: _mm != null ? 170 : 200,
+        bounds,
+        left: side, right: side, top: top, bottom: bottom,
       ));
-    } catch (_) {}
+      // ignore: avoid_print
+    } catch (err, st) {
+      // ignore: avoid_print
+      Diag.note('Карта', 'Охват маршрута (animateCamera по границам) не удался: $err\n$st');
+      try {
+        // Запасной путь: центр и масштаб считаем сами, без нативного вычисления границ.
+        final z = _zoomForBounds(s, w, n, e, mapW - 2 * side, mapH - top - bottom);
+        final cLat = (s + n) / 2, cLon = (w + e) / 2;
+        await _controller?.animateCamera(CameraUpdate.newLatLngZoom(LatLng(cLat, cLon), z));
+      } catch (err2, st2) {
+        Diag.record('Карта (охват маршрута)', err2, st2);
+      }
+    }
   }
 
   Future<void> _setMark() async {
@@ -413,9 +469,12 @@ class _MapScreenState extends State<MapScreen> {
       'route-alt-src',
       'route-alt-line',
       const LineLayerProperties(
-        lineColor: '#37474F',
-        lineOpacity: 0.4,
+        lineColor: '#616161',
+        lineOpacity: 0.9,
         lineWidth: 4,
+        // Без пунктира: с lineDasharray слой на Android не рисовался (проверено на эмуляторе).
+        // Сдвиг вбок: иначе там, где варианты идут по одной дороге, пунктир скрыт под выбранным маршрутом.
+        lineOffset: 5,
       ),
     );
     await c.addGeoJsonSource('route-src', _routeFc ?? _empty);
@@ -1202,19 +1261,22 @@ class _MapScreenState extends State<MapScreen> {
     final route = _alts[i].route;
     _mm = route;
     _routeFc = route.toGeoJson();
+    // ignore: avoid_print
     await _setSource('route-alt-src', _altsFc());
     await _setSource('route-src', _routeFc!);
-    await _fitRoute([
-      for (final a in _alts)
-        for (final st in a.route.stages)
-          for (final pt in st.geometry) LatLng(pt[1], pt[0]),
-    ]);
     final notes = [
       for (final st in route.stages)
         if (st.note != null && (st.mode == TravelMode.boat || (st.mode == TravelMode.car && st.note!.contains('крюк')))) st.note!,
     ];
     _setStatus('${notes.isEmpty ? '' : '${notes.join('\n')}\n'}$_routeExtra');
     if (mounted) setState(() {});
+    // Охват считаем после перестроения карточки (её высота зависит от варианта).
+    // Вписываем выбранный вариант и бледные: все линии должны быть видны.
+    await _fitRoute([
+      for (final a in _alts)
+        for (final st in a.route.stages)
+          for (final pt in st.geometry) LatLng(pt[1], pt[0]),
+    ]);
   }
 
   /// Невыбранные варианты одной коллекцией линий.
@@ -1398,6 +1460,7 @@ class _MapScreenState extends State<MapScreen> {
                     },
                     onPointerPanZoomStart: (_) => _pointerMoved = true,
                     child: MapLibreMap(
+                      key: _mapKey,
                       styleString: style.json,
                       initialCameraPosition: CameraPosition(
                         target: focus
@@ -1543,6 +1606,7 @@ class _MapScreenState extends State<MapScreen> {
                     right: 8,
                     bottom: 84,
                     child: Card(
+                      key: _cardKey,
                       child: Padding(
                         padding: const EdgeInsets.all(8),
                         child: Column(
