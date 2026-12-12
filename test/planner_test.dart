@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moj_navigator/core/geo/bearing.dart';
+import 'package:moj_navigator/features/map/rivers_layer.dart';
 import 'package:moj_navigator/features/routing/multimodal/multimodal_route.dart';
 import 'package:moj_navigator/features/routing/multimodal/planner.dart';
 import 'package:moj_navigator/features/routing/multimodal/road_route.dart';
@@ -343,6 +344,105 @@ void main() {
     });
   });
 
+  group('Варианты маршрута (v0.3.0-dev3)', () {
+    test('лодка медленнее: по умолчанию машина, но вариант «С лодкой» в списке', () async {
+      final res = await MultimodalPlanner(
+        road: FakeRoad(),
+        river: _river(),
+      ).plan(const LatLon(56.05, 92.0), const LatLon(56.02, 94.0));
+      expect(res.best.hasBoat, isFalse);
+      expect(res.bestBoat, isNotNull);
+      final alts = res.alternatives;
+      expect(alts.length, inInclusiveRange(2, 4));
+      expect(alts.any((a) => a.candidate.hasBoat && a.tags.contains('С лодкой')), isTrue);
+      expect(identical(alts[res.bestIndex].candidate, res.best), isTrue);
+      expect(alts.first.tags, contains('Быстрый'));
+      // По времени по возрастанию.
+      for (var i = 1; i < alts.length; i++) {
+        expect(alts[i].route.totalDurationS, greaterThanOrEqualTo(alts[i - 1].route.totalDurationS));
+      }
+    });
+
+    test('посёлок у реки — место спуска лодки (спуск ближе к цели)', () async {
+      final res = await MultimodalPlanner(
+        road: FakeRoad(carMaxLon: 93.55, footMaxLon: 93.55),
+        river: _river(),
+        options: const PlannerOptions(maxPutIns: 1),
+        settlements: const [
+          RiverSettlement('Устье', 56.004, 93.5),
+          RiverSettlement('Далеко', 56.004, 91.0), // дальше от цели, чем старт: не берём
+        ],
+      ).plan(const LatLon(56.05, 92.0), const LatLon(56.02, 94.0));
+      final c = res.candidates.where((c) => c.putIn == 'Устье').toList();
+      expect(c, hasLength(1));
+      final boat = c.single.route.stages.firstWhere((s) => s.mode == TravelMode.boat);
+      expect(boat.distanceM / 1000, closeTo(31, 3));
+      expect(boat.note, contains('спуск лодки: Устье'));
+      expect(res.candidates.any((c) => c.putIn == 'Далеко'), isFalse);
+      // С посёлком лодка быстрее спуска у старта, и он выбран.
+      expect(res.best.putIn, 'Устье');
+    });
+
+    test('почти одинаковые варианты схлопываются, разные — нет', () {
+      RouteStage st(TravelMode m, double km, double h) => RouteStage(
+        mode: m,
+        distanceM: km * 1000,
+        durationS: h * 3600,
+        geometry: const [
+          [92.0, 56.0],
+          [92.1, 56.0],
+        ],
+      );
+      final a = PlanCandidate('м', MultimodalRoute([st(TravelMode.car, 100, 2), st(TravelMode.foot, 2, 0.5)]));
+      final b = PlanCandidate('м', MultimodalRoute([st(TravelMode.car, 101, 2.02), st(TravelMode.foot, 2, 0.5)]));
+      final c = PlanCandidate('м', MultimodalRoute([st(TravelMode.car, 130, 2.6), st(TravelMode.foot, 2, 0.5)]));
+      final d = PlanCandidate('л', MultimodalRoute([st(TravelMode.car, 100, 2), st(TravelMode.boat, 2, 0.5)]));
+      expect(a.sameAs(b), isTrue);
+      expect(a.sameAs(c), isFalse);
+      expect(a.sameAs(d), isFalse);
+      final alts = PlanResult.buildAlternatives(PlanResult(a, [a, b, c, d], const []));
+      expect(alts.where((x) => identical(x.candidate, b)), isEmpty);
+    });
+
+    test('крюк машины у цели отмечается, по умолчанию лодка', () async {
+      final road = _DetourRoad();
+      final planner = MultimodalPlanner(
+        road: road,
+        river: _river(),
+        options: const PlannerOptions(maxPutIns: 1),
+        settlements: const [RiverSettlement('Село', 56.004, 93.3)],
+      );
+      final res = await planner.plan(const LatLon(56.05, 92.0), const LatLon(56.02, 94.0));
+      final carOnly = res.candidates.firstWhere((c) => c.hasCar && !c.hasBoat);
+      expect(carOnly.detour, isTrue);
+      expect(carOnly.route.stages.first.note, contains('крюк у цели'));
+      expect(carOnly.route.totalDurationS, lessThan(res.best.route.totalDurationS));
+      expect(res.best.hasBoat, isTrue);
+      expect(res.best.putIn, 'Село');
+      // Прямая дорога без крюка — не крюк.
+      final straight = await FakeRoad().route(const LatLon(56.05, 92.0), const LatLon(56.02, 94.0), RoadProfile.car);
+      expect(planner.detourM(straight), isNull);
+    });
+
+    test('посёлки у рек: файл данных читается, Енисейск и Лесосибирск есть', () {
+      final j = jsonDecode(File('assets/data/river_settlements.json').readAsStringSync()) as Map<String, Object?>;
+      final all = RiverSettlement.parseAll(j);
+      expect(all.length, greaterThan(500));
+      final names = all.map((s) => s.name).toSet();
+      expect(names, containsAll(['Енисейск', 'Лесосибирск']));
+      final regions = (j['regions'] as Map).keys.toSet();
+      expect(regions, containsAll(['khakassia', 'altai', 'altai_krai', 'tyva', 'krasnoyarsk']));
+      expect(j['verified'], isFalse);
+    });
+
+    test('слой «Реки»: длинная река толще, ручей не рисуется', () {
+      final fc = riversGeoJson(_river());
+      final feats = fc['features'] as List;
+      expect(feats, hasLength(4)); // 4 ребра Ангары, «Ключ» 2,5 км отброшен
+      expect(feats.every((f) => (f as Map)['properties']['w'] == 2), isTrue); // ~124 км
+    });
+  });
+
   // Проверка на настоящих данных на компьютере: Valhalla (valhalla_all5.tar) через локальный HTTP-сервер
   // tools/... valhalla_http.py на 127.0.0.1:8002 + водный пакет Красноярского края. Не телефон.
   final dir =
@@ -477,5 +577,25 @@ class _HttpValhalla implements RoadRouter {
     final body = await resp.transform(utf8.decoder).join();
     if (resp.statusCode != 200) throw Exception(body);
     return RoadRoute.fromValhallaJson(body);
+  }
+}
+
+/// Машина до цели (восточнее 93,9 в.д.) делает крюк на север и обратно; в остальном как [FakeRoad].
+class _DetourRoad extends FakeRoad {
+  @override
+  Future<RoadRoute> route(LatLon a, LatLon b, RoadProfile p, {List<List<List<double>>> excludePolygons = const []}) async {
+    if (p != RoadProfile.car || b.lon < 93.9) return super.route(a, b, p);
+    final pts = [
+      [a.lon, a.lat],
+      [93.7, 56.05],
+      [93.7, 56.6],
+      [94.0, 56.6],
+      [b.lon, b.lat],
+    ];
+    var d = 0.0;
+    for (var i = 1; i < pts.length; i++) {
+      d += distanceKm(pts[i - 1][1], pts[i - 1][0], pts[i][1], pts[i][0]) * 1000;
+    }
+    return RoadRoute([RoadPiece(ferry: false, distanceM: d, durationS: d / 1000 / 60 * 3600, shape: pts)]);
   }
 }

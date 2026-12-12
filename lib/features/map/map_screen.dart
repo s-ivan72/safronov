@@ -44,6 +44,7 @@ import '../salt_licks/salt_lick_edit_screen.dart';
 import '../salt_licks/salt_lick_repository.dart';
 import 'offline_style.dart';
 import 'points_layer.dart';
+import 'rivers_layer.dart';
 import '../routing/route_failure.dart';
 import '../routing/multimodal/multimodal_route.dart';
 import '../routing/multimodal/planner.dart';
@@ -82,6 +83,7 @@ class MapLayersState {
   static bool fishing = true;
   static FishingFilter fishingFilter = const FishingFilter();
   static bool huts = true;
+  static bool rivers = false;
   static MapMode mode = MapMode.hybrid;
 }
 
@@ -98,6 +100,19 @@ class _MapScreenState extends State<MapScreen> {
 
   /// Текущий маршрут из этапов (карточка внизу). null: прямая или маршрута нет.
   MultimodalRoute? _mm;
+
+  /// Варианты маршрута («Быстрый», «С лодкой» ...) и выбранный; остальные рисуются бледными линиями.
+  List<RouteAlternative> _alts = const [];
+  int _altSel = 0;
+
+  /// Подпись под маршрутом без заметок этапов (прямая, «нет пакета рек», закрытая переправа).
+  String _routeExtra = '';
+
+  /// Посёлки у рек (assets/data/river_settlements.json) для мест спуска лодки.
+  static List<RiverSettlement>? _settlements;
+
+  /// Слой «Реки»: какие данные сейчас в источнике (null — пусто).
+  String? _riversShownFor;
 
   /// Карточка маршрута развёрнута (по строке на этап).
   bool _cardOpen = false;
@@ -259,8 +274,10 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _clearRoute() async {
     _routeFc = null;
     _mm = null;
+    _alts = const [];
     _routeFrom = null;
     await _setSource('route-src', _empty);
+    await _setSource('route-alt-src', _empty);
     _setStatus('');
   }
 
@@ -376,6 +393,31 @@ class _MapScreenState extends State<MapScreen> {
     await HuntingGroundsLayer.add(c, grounds);
     final obs = await IceWaterRepository(db).latest();
     await IceWaterLayer.add(c, obs);
+    // Реки (переключатель «Реки» в слоях) — под маршрутом.
+    _riversShownFor = null;
+    final riversFc = MapLayersState.rivers ? await _riversFc() : null;
+    await c.addGeoJsonSource('rivers-src', riversFc ?? _empty);
+    if (riversFc != null) _riversShownFor = widget.region.code;
+    await c.addLineLayer(
+      'rivers-src',
+      'rivers-line',
+      const LineLayerProperties(
+        lineColor: '#1E88E5',
+        lineOpacity: 0.85,
+        lineWidth: riversLineWidth,
+      ),
+    );
+    // Другие варианты маршрута: бледные линии под выбранным.
+    await c.addGeoJsonSource('route-alt-src', _altsFc());
+    await c.addLineLayer(
+      'route-alt-src',
+      'route-alt-line',
+      const LineLayerProperties(
+        lineColor: '#37474F',
+        lineOpacity: 0.4,
+        lineWidth: 4,
+      ),
+    );
     await c.addGeoJsonSource('route-src', _routeFc ?? _empty);
     await c.addLineLayer(
       'route-src',
@@ -611,6 +653,7 @@ class _MapScreenState extends State<MapScreen> {
     try {
       await _salt.update(c, await _saltFeatures());
       await _fish.update(c, await _fishFeatures());
+      await _refreshRivers();
       await _salt.setVisible(c, MapLayersState.saltLicks);
       await _fish.setVisible(c, MapLayersState.fishing);
       await _loadUserHuts();
@@ -824,6 +867,12 @@ class _MapScreenState extends State<MapScreen> {
                 },
               ),
               SwitchListTile(
+                title: const Text('Реки', style: TextStyle(fontSize: 18)),
+                subtitle: const Text('Из пакета «Реки и паромы», крупные толще'),
+                value: MapLayersState.rivers,
+                onChanged: (v) => setLocal(() => MapLayersState.rivers = v),
+              ),
+              SwitchListTile(
                 title: const Text('Солонцы', style: TextStyle(fontSize: 18)),
                 value: MapLayersState.saltLicks,
                 onChanged: (v) => setLocal(() => MapLayersState.saltLicks = v),
@@ -930,7 +979,8 @@ class _MapScreenState extends State<MapScreen> {
         ]);
         final guard = CrossingGuard(ValhallaRoadRouter(_valhalla), _crossings);
         final sw = Stopwatch()..start();
-        final res = await MultimodalPlanner(road: guard, river: river)
+        _settlements ??= await _loadSettlements();
+        final res = await MultimodalPlanner(road: guard, river: river, settlements: _settlements!)
             .plan(LatLon(start.latitude, start.longitude), LatLon(dest.latitude, dest.longitude));
         final ms = sw.elapsedMilliseconds;
         for (final f in res.failures) {
@@ -940,23 +990,18 @@ class _MapScreenState extends State<MapScreen> {
         }
         if (res.straightOnly && res.failures.isNotEmpty) throw Exception(res.failures.first);
         final route = res.best.route;
-        _mm = route;
         _cardOpen = false;
-        _routeFc = route.toGeoJson();
-        await _setSource('route-src', _routeFc!);
-        await _fitRoute([
-          for (final st in route.stages)
-            for (final pt in st.geometry) LatLng(pt[1], pt[0]),
-        ]);
+        _alts = res.alternatives;
         Diag.note(
           'Маршрут',
           'построен по ${p.basename(tar.path)}, реки: ${river == null ? 'нет пакета' : 'есть'}, $ms мс: '
               '${res.best.kind}; ${route.summaryLinesRu().join('; ')} (${ll(start)} -> ${ll(dest)}); '
-              'объезд закрытых переправ: ${guard.avoided}; варианты: ${res.candidates.map((x) => '${x.kind} ${durationRu(x.route.totalDurationS)}').join(', ')}',
+              'объезд закрытых переправ: ${guard.avoided}; варианты: ${res.candidates.map((x) => '${x.kind} ${durationRu(x.route.totalDurationS)}${x.putIn == null ? '' : ' (спуск: ${x.putIn})'}${x.detour ? ' КРЮК' : ''}').join(', ')}; '
+              'в списке: ${_alts.map((a) => a.label).join(' | ')}',
         );
-        final notes = [for (final st in route.stages) if (st.note != null && st.mode == TravelMode.boat) st.note!];
         final noRiver = river == null ? '\nЛодка не учитывалась: скачайте «Реки и паромы (лодка)» региона.' : '';
-        _setStatus('${notes.isEmpty ? '' : '${notes.join('\n')}\n'}$straight$noRiver$closedMsg');
+        _routeExtra = '$straight$noRiver$closedMsg';
+        await _showAlt(res.bestIndex);
         return;
       } catch (e, st) {
         why = classifyRouteError('$e', duringInit: duringInit, fromInPack: inPack(start), toInPack: inPack(dest));
@@ -971,6 +1016,8 @@ class _MapScreenState extends State<MapScreen> {
       }
     }
     _mm = null;
+    _alts = const [];
+    await _setSource('route-alt-src', _empty);
     _routeFc = {
       'type': 'FeatureCollection',
       'features': [
@@ -1050,6 +1097,8 @@ class _MapScreenState extends State<MapScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         header,
+        if (_alts.length > 1)
+          for (var i = 0; i < _alts.length; i++) _altRow(i),
         if (_cardOpen) ...[
           for (final st in r.stages)
             Padding(
@@ -1075,6 +1124,155 @@ class _MapScreenState extends State<MapScreen> {
         ],
       ],
     );
+  }
+
+  /// Строка варианта: подпись, итог (время, км) и км по этапам; нажатие — показать этот вариант на карте.
+  Widget _altRow(int i) {
+    final a = _alts[i];
+    final r = a.route;
+    final sel = i == _altSel;
+    // Подряд идущие этапы одного способа складываем.
+    final parts = <(TravelMode, double)>[];
+    for (final st in r.stages) {
+      if (parts.isNotEmpty && parts.last.$1 == st.mode) {
+        parts[parts.length - 1] = (st.mode, parts.last.$2 + st.distanceM);
+      } else {
+        parts.add((st.mode, st.distanceM));
+      }
+    }
+    return Material(
+      color: sel ? const Color(0xFFE3F2FD) : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: sel ? null : () => _showAlt(i),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(sel ? Icons.radio_button_checked : Icons.radio_button_off, size: 18, color: const Color(0xFF1565C0)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      a.label,
+                      style: TextStyle(fontWeight: sel ? FontWeight.bold : FontWeight.w600, fontSize: 15),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Text(
+                    '${durationRu(r.totalDurationS)}, ${distanceRu(r.totalDistanceM)}',
+                    style: const TextStyle(fontSize: 14),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 24),
+                child: Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (final (mode, d) in parts)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(_modeIcon(mode), size: 16, color: _modeColor(mode)),
+                          const SizedBox(width: 2),
+                          Text(distanceRu(d), style: const TextStyle(fontSize: 13)),
+                        ],
+                      ),
+                    if (a.candidate.putIn != null)
+                      Text('спуск: ${a.candidate.putIn}', style: const TextStyle(fontSize: 12, color: Color(0xFF424242))),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Показать вариант [i]: он рисуется цветами этапов, остальные — бледными линиями.
+  Future<void> _showAlt(int i) async {
+    if (i < 0 || i >= _alts.length) return;
+    _altSel = i;
+    final route = _alts[i].route;
+    _mm = route;
+    _routeFc = route.toGeoJson();
+    await _setSource('route-alt-src', _altsFc());
+    await _setSource('route-src', _routeFc!);
+    await _fitRoute([
+      for (final a in _alts)
+        for (final st in a.route.stages)
+          for (final pt in st.geometry) LatLng(pt[1], pt[0]),
+    ]);
+    final notes = [
+      for (final st in route.stages)
+        if (st.note != null && (st.mode == TravelMode.boat || (st.mode == TravelMode.car && st.note!.contains('крюк')))) st.note!,
+    ];
+    _setStatus('${notes.isEmpty ? '' : '${notes.join('\n')}\n'}$_routeExtra');
+    if (mounted) setState(() {});
+  }
+
+  /// Невыбранные варианты одной коллекцией линий.
+  Map<String, dynamic> _altsFc() => {
+    'type': 'FeatureCollection',
+    'features': [
+      for (var i = 0; i < _alts.length; i++)
+        if (i != _altSel)
+          for (final st in _alts[i].route.stages)
+            if (st.geometry.length >= 2)
+              {
+                'type': 'Feature',
+                'properties': <String, Object?>{'alt': i},
+                'geometry': {'type': 'LineString', 'coordinates': st.geometry},
+              },
+    ],
+  };
+
+  Future<List<RiverSettlement>> _loadSettlements() async {
+    try {
+      final j = jsonDecode(await rootBundle.loadString('assets/data/river_settlements.json')) as Map<String, Object?>;
+      return RiverSettlement.parseAll(j);
+    } catch (e, st) {
+      Diag.record('Маршрут (посёлки у рек)', e, st);
+      return const [];
+    }
+  }
+
+  static final Map<String, Map<String, dynamic>> _riversCache = {};
+
+  /// Реки региона карты из пакета «Реки и паромы»; null, если пакет не скачан.
+  Future<Map<String, dynamic>?> _riversFc() async {
+    final code = widget.region.code;
+    final hit = _riversCache[code];
+    if (hit != null) return hit;
+    final pack = await WaterPacks.load(code);
+    if (pack == null) return null;
+    final fc = riversGeoJson(RiverRouter(pack));
+    _riversCache[code] = fc;
+    return fc;
+  }
+
+  /// После переключателя «Реки»: залить или очистить источник (если слои уже есть).
+  Future<void> _refreshRivers() async {
+    final want = MapLayersState.rivers ? widget.region.code : null;
+    if (want == _riversShownFor) return;
+    if (want == null) {
+      await _setSource('rivers-src', _empty);
+      _riversShownFor = null;
+      return;
+    }
+    final fc = await _riversFc();
+    if (fc == null) {
+      _setStatus('Реки не показаны: скачайте «Реки и паромы (лодка)» региона «${widget.region.nameRu}».');
+      return;
+    }
+    await _setSource('rivers-src', fc);
+    _riversShownFor = want;
   }
 
   /// Речной граф региона, где лежит цель (пакет «Реки и паромы»). null, если пакет не скачан.
