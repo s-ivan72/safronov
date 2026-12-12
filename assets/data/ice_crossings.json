@@ -1,0 +1,379 @@
+{
+ "version": 1,
+ "compiledOn": "2026-12-12",
+ "note": "Собрано вручную из открытых источников 12.12.2026. Координат нет: привязка к карте не сделана (требует проверки). Статус «открыта/закрыта» верен только на дату сообщения.",
+ "authorities": [
+  {
+   "region": "krasnoyarsk",
+   "name": "КГКУ «Управление автомобильных дорог по Красноярскому краю» (КрУДор)",
+   "role": "Содержит переправы на региональных дорогах, ведёт страницу «Состояние переправ»",
+   "url": "https://krudor.ru/actual/ferry/",
+   "checkedOn": "2026-12-12",
+   "verified": false,
+   "note": "Страница автоматически не прочиталась (требует проверки)"
+  },
+  {
+   "region": "krasnoyarsk",
+   "name": "ГУ МЧС России по Красноярскому краю",
+   "role": "Сообщает об открытии и закрытии ледовых переправ",
+   "url": "https://krasnoyarskmedia.ru/news/2453010/",
+   "checkedOn": "2026-12-12",
+   "verified": true
+  },
+  {
+   "region": "krasnoyarsk",
+   "name": "КГКУ «Спасатель»",
+   "role": "Сообщает об открытии переправ",
+   "url": "https://krsk.aif.ru/society/v-motyginskom-okruge-otkryli-ledovuyu-perepravu-gruzopodemnostyu-5-tonn",
+   "checkedOn": "2026-12-12",
+   "verified": true
+  },
+  {
+   "region": "tyva",
+   "name": "Министерство дорожного транспорта Республики Тыва",
+   "role": "Официально открывает переправы на региональных дорогах",
+   "url": "https://www.mk-tuva.ru/social/2026/12/06/v-tuve-zarabotala-ledovaya-pereprava-cherez-enisey-u-sela-eylig-khem.html",
+   "checkedOn": "2026-12-12",
+   "verified": true
+  },
+  {
+   "region": "tyva",
+   "name": "ГКУ «Тываавтодор», диспетчерская",
+   "role": "Состояние региональных дорог и ледовых переправ круглосуточно: 21108 (доб. 205), 8-963-252-11-60",
+   "url": "https://www.mk-tuva.ru/social/2026/12/06/v-tuve-zarabotala-ledovaya-pereprava-cherez-enisey-u-sela-eylig-khem.html",
+   "checkedOn": "2026-12-12",
+   "verified": true
+  },
+  {
+   "region": "tyva",
+   "name": "Администрация Каа-Хемского кожууна",
+   "role": "Распоряжением закрывает переправы района (Бельбей, Усть-Бурен)",
+   "url": "https://tuva-news.ru/incident/2025/04/03/1699.html",
+   "checkedOn": "2026-12-12",
+   "verified": true
+  },
+  {
+   "region": "tyva",
+   "name": "ГУ МЧС России по Республике Тыва",
+   "role": "Сообщения о грузоподъёмности переправ",
+   "url": "https://17.mchs.gov.ru/deyatelnost/press-centr/novosti/5677034",
+   "checkedOn": "2026-12-12",
+   "verified": false,
+   "note": "Найдено поиском, страница не открыта (требует проверки)"
+  },
+  {
+   "region": "altai",
+   "name": "ГУ МЧС России по Республике Алтай",
+   "role": "Публикует перечень действующих ледовых переправ",
+   "url": "https://www.gorno-altaisk.info/news/175124",
+   "checkedOn": "2026-12-12",
+   "verified": true
+  },
+  {
+   "region": "altai",
+   "name": "ЕДДС Турочакского района",
+   "role": "Объявления о переправах района",
+   "url": "https://www.turochak-altai.ru/press-centr/info-msg/edds/5037/",
+   "checkedOn": "2026-12-12",
+   "verified": false,
+   "note": "Страница не прочиталась (требует проверки)"
+  },
+  {
+   "region": "altai_krai",
+   "name": "Администрация Каменского района",
+   "role": "Постановлением главы района разрешает проезд по льду через Обь",
+   "url": "https://www.bankfax.ru/news/164694/",
+   "checkedOn": "2026-12-12",
+   "verified": true
+  },
+  {
+   "region": "altai_krai",
+   "name": "ГУ МЧС России по Алтайскому краю",
+   "role": "Акция «Безопасный лёд», предупреждения",
+   "url": "https://22.mchs.gov.ru/deyatelnost/press-centr/news/5482448",
+   "checkedOn": "2026-12-12",
+   "verified": false,
+   "note": "Страница не прочиталась (требует проверки)"
+  },
+  {
+   "region": "khakassia",
+   "name": "Центр ГИМС ГУ МЧС России по Республике Хакасия",
+   "role": "Вместе с муниципалитетами закрывает «дикие» ледовые переправы",
+   "url": "https://adi19.ru/news/145114-gims-hakasii-perehodit-na-zimnij-rezim-i-zakryvaet-dikie-perepravy",
+   "checkedOn": "2026-12-12",
+   "verified": true
+  }
+ ],
+ "crossings": [
+  {
+   "id": "kr-taseeva-pervomaysk",
+   "region": "krasnoyarsk",
+   "name": "Первомайск — Кандаки",
+   "river": "Тасеева",
+   "district": "Мотыгинский округ",
+   "road": "61 км а/д Мотыгино — Широкий Лог",
+   "responsible": "КГКУ «Спасатель», ГУ МЧС по Красноярскому краю (сообщение)",
+   "events": [
+    {
+     "status": "open",
+     "dateIso": "2026-12-12",
+     "dateText": "12.12.2026 (дата публикации)",
+     "loadT": 5,
+     "source": "АиФ Красноярск со ссылкой на КГКУ «Спасатель»",
+     "url": "https://krsk.aif.ru/society/v-motyginskom-okruge-otkryli-ledovuyu-perepravu-gruzopodemnostyu-5-tonn",
+     "verified": true
+    }
+   ]
+  },
+  {
+   "id": "kr-angara-rybnoe",
+   "region": "krasnoyarsk",
+   "name": "Ангара у с. Рыбное",
+   "river": "Ангара",
+   "district": "Мотыгинский округ",
+   "road": "16 км а/д Мотыгино — Широкий Лог",
+   "responsible": "КрУДор",
+   "events": [
+    {
+     "status": "open",
+     "dateIso": null,
+     "dateText": "14 января (год в тексте не найден, требует проверки)",
+     "loadT": 5,
+     "source": "KrasnoyarskMedia со ссылкой на КрУДор",
+     "url": "https://krasnoyarskmedia.ru/news/2362738/",
+     "verified": false
+    }
+   ]
+  },
+  {
+   "id": "kr-enisey-yuzhakovo",
+   "region": "krasnoyarsk",
+   "name": "Енисей у д. Южаково",
+   "river": "Енисей",
+   "district": "Енисейский округ",
+   "road": null,
+   "responsible": "ГУ МЧС по Красноярскому краю (сообщение)",
+   "events": [
+    {
+     "status": "closed",
+     "dateIso": null,
+     "dateText": "6 апреля (год 2026 по поисковой выдаче, требует проверки)",
+     "loadT": null,
+     "source": "KrasnoyarskMedia со ссылкой на ГУ МЧС",
+     "url": "https://krasnoyarskmedia.ru/news/2453010/",
+     "verified": false
+    }
+   ]
+  },
+  {
+   "id": "ty-enisey-eylig-khem",
+   "region": "tyva",
+   "name": "Енисей у с. Эйлиг-Хем",
+   "river": "Енисей",
+   "district": "Улуг-Хемский кожуун",
+   "road": "6 км а/д «Подъезд к с. Эйлиг-Хем»",
+   "responsible": "Миндортранс Тувы; содержание: ГКУ «Тываавтодор» (подрядчик ИП «Чаш»)",
+   "events": [
+    {
+     "status": "open",
+     "dateIso": "2026-12-06",
+     "dateText": "06.12.2026 (дата публикации)",
+     "loadT": 3,
+     "source": "МК Тыва со ссылкой на Миндортранс Тувы",
+     "url": "https://www.mk-tuva.ru/social/2026/12/06/v-tuve-zarabotala-ledovaya-pereprava-cherez-enisey-u-sela-eylig-khem.html",
+     "verified": true
+    }
+   ]
+  },
+  {
+   "id": "ty-belbey",
+   "region": "tyva",
+   "name": "Бельбей",
+   "river": "Малый Енисей (Каа-Хем)",
+   "district": "Каа-Хемский кожуун",
+   "road": "автозимник Усть-Бурен — Усть-Элегест — Кунгуртуг",
+   "responsible": "Миндортранс Тувы (подрядчик ИП Юрков В.Л.); закрытие: администрация Каа-Хемского кожууна",
+   "events": [
+    {
+     "status": "open",
+     "dateIso": null,
+     "dateText": "10 декабря (год в тексте не указан, требует проверки)",
+     "loadT": 10,
+     "source": "19rusinfo со ссылкой на Миндортранс Тувы",
+     "url": "https://19rusinfo.ru/obshchestvo/84768-v-respublike-otkryta-pervaya-ledovaya-pereprava",
+     "verified": false
+    },
+    {
+     "status": "closed",
+     "dateIso": "2025-04-03",
+     "dateText": "03.04.2025 (дата публикации)",
+     "loadT": null,
+     "source": "Лента новостей Тывы: распоряжение администрации Каа-Хемского района",
+     "url": "https://tuva-news.ru/incident/2025/04/03/1699.html",
+     "verified": true
+    }
+   ]
+  },
+  {
+   "id": "ty-ust-buren",
+   "region": "tyva",
+   "name": "Усть-Буренская (Сарыг-Сеп — Балгазын)",
+   "river": "не указана в источнике",
+   "district": "Каа-Хемский / Тандинский кожууны",
+   "road": null,
+   "responsible": "Администрация Каа-Хемского кожууна",
+   "events": [
+    {
+     "status": "closed",
+     "dateIso": "2025-04-03",
+     "dateText": "03.04.2025 (дата публикации)",
+     "loadT": null,
+     "source": "Лента новостей Тывы",
+     "url": "https://tuva-news.ru/incident/2025/04/03/1699.html",
+     "verified": true
+    }
+   ]
+  },
+  {
+   "id": "ra-barangol",
+   "region": "altai",
+   "name": "Барангол",
+   "river": "Катунь",
+   "district": "Майминский район",
+   "road": null,
+   "responsible": "ГУ МЧС по Республике Алтай (перечень)",
+   "events": [
+    {
+     "status": "open",
+     "dateIso": "2025-02-03",
+     "dateText": "03.02.2025 (в перечне действующих, до 10 т, только днём)",
+     "loadT": 10,
+     "source": "Горно-Алтайск.инфо со ссылкой на МЧС Республики Алтай",
+     "url": "https://www.gorno-altaisk.info/news/175124",
+     "verified": true
+    }
+   ]
+  },
+  {
+   "id": "ra-kanachak",
+   "region": "altai",
+   "name": "Каначак",
+   "river": "Бия",
+   "district": "Турочакский район",
+   "road": null,
+   "responsible": "ГУ МЧС по Республике Алтай (перечень)",
+   "events": [
+    {
+     "status": "open",
+     "dateIso": "2025-02-03",
+     "dateText": "03.02.2025 (в перечне действующих, до 10 т, только днём)",
+     "loadT": 10,
+     "source": "Горно-Алтайск.инфо со ссылкой на МЧС Республики Алтай",
+     "url": "https://www.gorno-altaisk.info/news/175124",
+     "verified": true
+    }
+   ]
+  },
+  {
+   "id": "ra-daybovo",
+   "region": "altai",
+   "name": "Дайбово",
+   "river": "Бия",
+   "district": "Турочакский район",
+   "road": null,
+   "responsible": "ГУ МЧС по Республике Алтай (перечень)",
+   "events": [
+    {
+     "status": "open",
+     "dateIso": "2025-02-03",
+     "dateText": "03.02.2025 (в перечне действующих, до 10 т, только днём)",
+     "loadT": 10,
+     "source": "Горно-Алтайск.инфо со ссылкой на МЧС Республики Алтай",
+     "url": "https://www.gorno-altaisk.info/news/175124",
+     "verified": true
+    }
+   ]
+  },
+  {
+   "id": "ra-katanda",
+   "region": "altai",
+   "name": "Катанда",
+   "river": "Катунь",
+   "district": "Усть-Коксинский район",
+   "road": null,
+   "responsible": "ГУ МЧС по Республике Алтай (перечень)",
+   "events": [
+    {
+     "status": "open",
+     "dateIso": "2025-02-03",
+     "dateText": "03.02.2025 (в перечне действующих, до 10 т, только днём)",
+     "loadT": 10,
+     "source": "Горно-Алтайск.инфо со ссылкой на МЧС Республики Алтай",
+     "url": "https://www.gorno-altaisk.info/news/175124",
+     "verified": true
+    }
+   ]
+  },
+  {
+   "id": "ra-krasnoyarka",
+   "region": "altai",
+   "name": "Красноярка",
+   "river": "Кокса",
+   "district": "Усть-Коксинский район",
+   "road": null,
+   "responsible": "ГУ МЧС по Республике Алтай (перечень)",
+   "events": [
+    {
+     "status": "open",
+     "dateIso": "2025-02-03",
+     "dateText": "03.02.2025 (в перечне действующих, до 10 т, только днём)",
+     "loadT": 10,
+     "source": "Горно-Алтайск.инфо со ссылкой на МЧС Республики Алтай",
+     "url": "https://www.gorno-altaisk.info/news/175124",
+     "verified": true
+    },
+    {
+     "status": "closed",
+     "dateIso": "2026-03-12",
+     "dateText": "по данным на 12.03.2026",
+     "loadT": null,
+     "source": "Толк со ссылкой на МЧС Республики Алтай",
+     "url": "https://tolknews.ru/respaltay/obsestvo/212566-gde-v-respublike-altay-rabotayut-ledovie-perepravi-v-marte-goda",
+     "verified": true
+    }
+   ]
+  },
+  {
+   "id": "ak-kamen-ob",
+   "region": "altai_krai",
+   "name": "Камень-на-Оби",
+   "river": "Обь",
+   "district": "Каменский район",
+   "road": "въезд с ул. Красноармейской, выезд на ул. Комсомольскую",
+   "responsible": "Администрация Каменского района (постановление главы)",
+   "events": [
+    {
+     "status": "open",
+     "dateIso": "2025-12-22",
+     "dateText": "22.12.2025",
+     "loadT": 2,
+     "source": "Банкфакс",
+     "url": "https://www.bankfax.ru/news/164694/",
+     "verified": true
+    }
+   ]
+  },
+  {
+   "id": "kh-arbaty-kharachul",
+   "region": "khakassia",
+   "name": "Арбаты — Харачул (прежняя)",
+   "river": "Абакан",
+   "district": "Таштыпский район",
+   "road": null,
+   "responsible": "ГУП РХ «Таштыпское ДРСУ» (раньше)",
+   "historical": true,
+   "note": "По 19rusinfo, официальных ледовых переправ в Хакасии сейчас нет; эту открывали «несколько лет назад». Дата публикации не установлена (требует проверки).",
+   "events": []
+  }
+ ]
+}

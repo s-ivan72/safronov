@@ -3,11 +3,13 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../../app/regions.dart';
+import '../../features/crossings/crossing_marks.dart' show kCrossingMarksDdl;
 
 /// Локальная БД приложения (SQLite). Схема лежит в assets/db/schema.sql.
 ///
 /// Версии схемы:
 ///  1: исходная схема (schema.sql).
+///  4: отметки «переправа открыта/закрыта с даты» (crossing_marks, очередь синхронизации).
 ///  2: солонцы и места рыбалки пользователя (поля seasons/note/updated_at у fishing_spots),
 ///     триггеры солонцов и рыбалки убраны: индексы (R-tree, FTS5) обновляет код и только
 ///     если эти модули есть в SQLite устройства. Так запись не ломается на старых Android,
@@ -17,7 +19,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 3;
+  static const int schemaVersion = 4;
 
   static AppDatabase? _instance;
 
@@ -52,10 +54,12 @@ class AppDatabase {
           await createV1(db, await loadSchema());
           if (v >= 2) await migrateToV2(db);
           if (v >= 3) await migrateToV3(db);
+          if (v >= 4) await migrateToV4(db);
         },
         onUpgrade: (db, oldV, newV) async {
           if (oldV < 2 && newV >= 2) await migrateToV2(db);
           if (oldV < 3 && newV >= 3) await migrateToV3(db);
+          if (oldV < 4 && newV >= 4) await migrateToV4(db);
         },
       ),
     );
@@ -152,6 +156,15 @@ class AppDatabase {
       )''');
     await db.execute(
       "INSERT OR REPLACE INTO data_meta(key, value) VALUES ('schema_version', '3')",
+    );
+  }
+
+  /// Миграция 3 -> 4: отметки пользователей о переправах (sync_status = 'pending' до сервера).
+  static Future<void> migrateToV4(DatabaseExecutor db) async {
+    await db.execute(kCrossingMarksDdl);
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_crossing_marks_key ON crossing_marks(crossing_key)');
+    await db.execute(
+      "INSERT OR REPLACE INTO data_meta(key, value) VALUES ('schema_version', '4')",
     );
   }
 

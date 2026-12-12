@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/contacts/contacts_screen.dart';
 import '../features/coverage/coverage_screen.dart';
+import '../features/crossings/crossings_screen.dart';
 import '../features/fishing/fishing_screen.dart';
 import '../features/fishing/my_places_screen.dart';
 import '../features/ice_water/ice_water_screen.dart';
@@ -54,6 +55,11 @@ class _HomeScreenState extends State<HomeScreen> {
         'Лёд и уровень воды',
         'Фишка 10 (рабочий минимум)',
         () => _open(IceWaterScreen(region: _region)),
+      ),
+      _Item(
+        'Переправы',
+        'Паромы и ледовые переправы: кто отвечает, источники, отметки «открыта/закрыта»',
+        () => _open(CrossingsScreen(region: _region)),
       ),
       _Item(
         'Сотовая связь и путь к зоне',
