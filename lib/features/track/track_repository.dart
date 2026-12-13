@@ -26,6 +26,12 @@ Future<void> migrateTracksToV13(DatabaseExecutor db) async {
   );
 }
 
+/// Скорость -1 в track_points: метка «новый отрезок после паузы». Настоящая скорость не бывает отрицательной.
+const double kSegmentStartSpeed = -1;
+
+/// Номера точек, к которым шаг не считается (начало отрезков после пауз).
+Set<int> segmentStarts(List<TrackPt> pts) => {for (var i = 1; i < pts.length; i++) if (pts[i].segmentStart) i};
+
 /// Сохранённый трек.
 class TrackInfo {
   const TrackInfo({
@@ -60,6 +66,9 @@ class TrackPt {
   final double? accuracy;
 
   GeoPt get geo => GeoPt(lat, lon);
+
+  /// Первая точка после паузы (шаг к ней от прошлой точки не считается путём).
+  bool get segmentStart => speed == kSegmentStartSpeed;
 }
 
 class TrackRepository {

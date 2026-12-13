@@ -50,6 +50,8 @@ import 'points_layer.dart';
 import 'rivers_layer.dart';
 import 'compass_math.dart';
 import 'downloaded_areas.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+import '../routing/navigation/nav_math.dart';
 import '../../core/geo/track_math.dart';
 import '../track/saved_tracks_screen.dart';
 import '../track/track_recorder.dart';
@@ -284,6 +286,7 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _clearRoute() async {
+    if (_navActive) _stopNav();
     _routeFc = null;
     _mm = null;
     _alts = const [];
@@ -569,6 +572,8 @@ class _MapScreenState extends State<MapScreen> {
   PathProgress? _backProg;
   List<GeoPt>? _shown; // трек, показанный на карте
   String _shownName = '';
+  double _shownDistM = 0; // длина показанного трека из базы (без шагов через паузу)
+  Set<int> _backSkips = const {};
   List<DownloadedArea> _areas = const [];
   TrackRecorder? _rec;
 
@@ -612,7 +617,7 @@ class _MapScreenState extends State<MapScreen> {
 
   /// Подписка на GPS нужна, пока включён режим «по ходу», выбрана точка или идёт возврат по треку.
   void _syncPos() {
-    final need = _courseUp || _target != null || _back != null;
+    final need = _courseUp || _target != null || _back != null || _navActive;
     if (need && _posSub == null) {
       try {
         _posSub = Geolocator.getPositionStream(
@@ -655,7 +660,7 @@ class _MapScreenState extends State<MapScreen> {
       if (cam != null) {
         _controller
             ?.moveCamera(CameraUpdate.newCameraPosition(
-              CameraPosition(target: ll, zoom: cam.zoom, bearing: _course ?? cam.bearing, tilt: 0),
+              CameraPosition(target: ll, zoom: _navActive ? _navZoomV : cam.zoom, bearing: _course ?? cam.bearing, tilt: 0),
             ))
             .catchError((Object err, StackTrace st) {
           Diag.record('Компас (поворот по ходу)', err, st);
@@ -665,6 +670,10 @@ class _MapScreenState extends State<MapScreen> {
     }
     _drawTargetLine();
     _updateBackProgress();
+    if (_navActive) _navStep(cur, speed);
+    if ((_back != null || _navActive) && _status.startsWith('Вы здесь')) {
+      _status = 'Вы здесь: ${pos.latitude.toStringAsFixed(5)}, ${pos.longitude.toStringAsFixed(5)}';
+    }
     if (mounted) setState(() {});
   }
 
@@ -813,7 +822,9 @@ class _MapScreenState extends State<MapScreen> {
     );
     if (ch == null || !mounted) return;
     try {
-      final pts = [for (final q in await repo.points(ch.track.id)) q.geo];
+      final rawPts = await repo.points(ch.track.id);
+      final pts = [for (final q in rawPts) q.geo];
+      final skips = segmentStarts(rawPts);
       if (pts.length < 2) {
         _compassMessage('В этом треке меньше двух точек.');
         return;
@@ -821,10 +832,11 @@ class _MapScreenState extends State<MapScreen> {
       if (ch.action == TrackAction.show) {
         _shown = pts;
         _shownName = ch.track.name;
+        _shownDistM = ch.track.distanceM > 0 ? ch.track.distanceM : pathLengthM(pts);
         await _setSource('track-src', _lineFc(pts));
         await _fitPts(pts);
       } else {
-        await _startBack(pts);
+        await _startBack(pts, skips);
       }
       if (mounted) setState(() {});
     } catch (e, st) {
@@ -834,8 +846,9 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   /// «Вернуться по треку»: линия идёт от конца трека к началу; считаем, сколько осталось.
-  Future<void> _startBack(List<GeoPt> trackPts) async {
+  Future<void> _startBack(List<GeoPt> trackPts, Set<int> skips) async {
     _back = trackPts.reversed.toList();
+    _backSkips = reversedSkips(trackPts.length, skips);
     _backProg = null;
     await _setSource('back-src', _lineFc(_back));
     _syncPos();
@@ -853,7 +866,7 @@ class _MapScreenState extends State<MapScreen> {
     final b = _back;
     final me = _meGeo;
     if (b == null || me == null) return;
-    final pr = progressAlong(b, me);
+    final pr = progressAlong(b, me, skipStepTo: _backSkips);
     _backProg = pr;
     if (allowFinish && pr != null && pr.remainingM < 25 && pr.nearestIndex >= b.length - 2) {
       _compassMessage('Вы вернулись к началу трека.');
@@ -1022,7 +1035,7 @@ class _MapScreenState extends State<MapScreen> {
       ));
     }
     if (_shown != null) {
-      out.add(_chip(Icons.timeline, '$_shownName: ${distanceTextRu(pathLengthM(_shown!))}',
+      out.add(_chip(Icons.timeline, '$_shownName: ${distanceTextRu(_shownDistM)}',
           color: const Color(0xFFEF6C00), onClose: _clearShown));
     }
     if (_courseUp) {
@@ -1033,6 +1046,239 @@ class _MapScreenState extends State<MapScreen> {
       ));
     }
     return out;
+  }
+
+  // ---- «Поехали»: навигация по построенному маршруту ----
+  bool _navActive = false;
+  NavPath? _navPath;
+  List<NavEvent> _navEvents = const [];
+  NavFix? _navFix;
+  double _navAlong = 0;
+  bool _navOff = false;
+  bool _navArrived = false;
+  bool _navRebuilding = false;
+  double _navZoomV = 16;
+  GeoPt? _navMe;
+  LatLng? _navDest;
+  final OffRouteTracker _offTracker = OffRouteTracker();
+
+  void _navInit(MultimodalRoute r) {
+    _navPath = NavPath.fromRoute(r);
+    _navEvents = buildEvents(_navPath!);
+    _navAlong = 0;
+    _navFix = null;
+    _navOff = false;
+    _navArrived = false;
+    _offTracker.reset();
+    final e = _navPath!.end;
+    _navDest = LatLng(e.lat, e.lon);
+  }
+
+  Future<void> _startNav() async {
+    final r = _mm;
+    if (r == null) return;
+    try {
+      if (!await _gpsAllowed()) return;
+      _navInit(r);
+      if (_following) _stopCompass();
+      _navActive = true;
+      _courseUp = true;
+      _navZoomV = navZoom(0, _navPath!.stageModes.first);
+      try {
+        await WakelockPlus.enable();
+      } catch (e, st) {
+        Diag.record('Навигация (экран не гаснет)', e, st);
+      }
+      _syncPos();
+      if (mounted) setState(() {});
+      final ll = await _locate();
+      if (ll != null) {
+        final cam = _controller?.cameraPosition;
+        await _controller?.animateCamera(CameraUpdate.newCameraPosition(
+          CameraPosition(target: ll, zoom: _navZoomV, bearing: cam?.bearing ?? 0, tilt: 0),
+        ));
+        _navStep(GeoPt(ll.latitude, ll.longitude), 0);
+      } else {
+        _compassMessage('Не удалось определить, где вы. Навигация включится, когда появится GPS.');
+      }
+      if (mounted) setState(() {});
+    } catch (e, st) {
+      Diag.record('Навигация (старт)', e, st);
+      _compassMessage('Навигация не включилась: $e');
+    }
+  }
+
+  void _stopNav() {
+    _navActive = false;
+    _navArrived = false;
+    _navOff = false;
+    _navRebuilding = false;
+    WakelockPlus.disable().catchError((Object e, StackTrace st) {
+      Diag.record('Навигация (экран)', e, st);
+    });
+    _courseUp = false;
+    _syncPos();
+    if (mounted) setState(() {});
+  }
+
+  /// Новая точка GPS в навигации: где мы на маршруте, сошли ли с него, приехали ли.
+  void _navStep(GeoPt cur, double speedMps) {
+    final p = _navPath;
+    if (p == null || _navRebuilding) return;
+    try {
+      _navMe = cur;
+      final f = projectOnPath(p, cur, prevAlong: _navAlong);
+      _navFix = f;
+      if (f.offM <= 100) _navAlong = f.along;
+      _offTracker.add(f.offM);
+      _navOff = _offTracker.off;
+      final z = navZoom(speedMps * 3.6, p.stageModes[f.stage]);
+      if ((z - _navZoomV).abs() >= 1) _navZoomV = z;
+      if (!_navArrived && hasArrived(p, cur)) {
+        _navArrived = true;
+        _navOff = false;
+      }
+    } catch (e, st) {
+      Diag.record('Навигация (шаг)', e, st);
+    }
+  }
+
+  /// «Перестроить»: новый маршрут от текущего места до той же цели, навигация продолжается.
+  Future<void> _navRebuild() async {
+    final dest = _navDest;
+    final me = _navMe ?? _meGeo;
+    if (dest == null || me == null || _navRebuilding) return;
+    _navRebuilding = true;
+    if (mounted) setState(() {});
+    try {
+      await _buildRoute(dest, from: LatLng(me.lat, me.lon));
+      final r = _mm;
+      if (r != null) {
+        _navInit(r);
+        _navDest = dest;
+        _navRebuilding = false;
+        _navStep(me, 0);
+        final cam = _controller?.cameraPosition;
+        await _controller?.animateCamera(CameraUpdate.newCameraPosition(
+          CameraPosition(target: LatLng(me.lat, me.lon), zoom: _navZoomV, bearing: _course ?? cam?.bearing ?? 0, tilt: 0),
+        ));
+      } else {
+        _compassMessage('Маршрут от вашего места не построился. Причина в подписи внизу и в журнале.');
+      }
+    } catch (e, st) {
+      Diag.record('Навигация (перестроение)', e, st);
+    } finally {
+      _navRebuilding = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  IconData _navIcon(NavIcon i) => switch (i) {
+        NavIcon.left => Icons.turn_left,
+        NavIcon.right => Icons.turn_right,
+        NavIcon.uTurn => Icons.u_turn_left,
+        NavIcon.boat => Icons.directions_boat,
+        NavIcon.foot => Icons.directions_walk,
+        NavIcon.car => Icons.directions_car,
+        NavIcon.ferry => Icons.directions_ferry,
+        NavIcon.offRoad => Icons.explore,
+        NavIcon.arrive => Icons.flag,
+      };
+
+  /// Верхняя плашка навигации: следующий манёвр, «Вы сошли с маршрута» или «Вы на месте».
+  Widget _navBanner() {
+    final p = _navPath;
+    Widget box(Color c, Widget child) => Material(
+          elevation: 6,
+          color: c,
+          borderRadius: BorderRadius.circular(14),
+          child: Padding(padding: const EdgeInsets.fromLTRB(12, 10, 8, 10), child: child),
+        );
+    if (_navArrived) {
+      return box(
+        const Color(0xFF1B5E20),
+        Row(children: [
+          const Icon(Icons.flag, color: Colors.white, size: 34),
+          const SizedBox(width: 10),
+          const Expanded(child: Text('Вы на месте', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold))),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF1B5E20)),
+            onPressed: _stopNav,
+            child: const Text('Закончить'),
+          ),
+        ]),
+      );
+    }
+    if (_navOff) {
+      return box(
+        const Color(0xFFE65100),
+        Row(children: [
+          const Icon(Icons.wrong_location, color: Colors.white, size: 34),
+          const SizedBox(width: 10),
+          const Expanded(child: Text('Вы сошли с маршрута', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold))),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFFE65100)),
+            onPressed: _navRebuilding ? null : _navRebuild,
+            child: Text(_navRebuilding ? 'Строю…' : 'Перестроить'),
+          ),
+        ]),
+      );
+    }
+    final me = _navMe;
+    if (p == null || me == null || _navFix == null) {
+      return box(
+        const Color(0xFF1B5E20),
+        const Row(children: [
+          SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 3, color: Colors.white)),
+          SizedBox(width: 12),
+          Expanded(child: Text('Определяю, где вы…', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600))),
+        ]),
+      );
+    }
+    final ins = nextInstruction(p, _navEvents, _navAlong, me);
+    return box(
+      const Color(0xFF1B5E20),
+      Row(children: [
+        Icon(_navIcon(ins.icon), color: Colors.white, size: 38),
+        const SizedBox(width: 10),
+        Expanded(child: Text(ins.text, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold))),
+      ]),
+    );
+  }
+
+  /// Нижняя строка навигации: сколько осталось и кнопка «Стоп».
+  Widget _navBottom() {
+    final p = _navPath;
+    final f = _navFix;
+    final text = (p == null || f == null || _navMe == null)
+        ? 'Навигация включена'
+        : _navArrived
+            ? 'Маршрут пройден'
+            : remainingTextRu(math.max(0, p.totalM - _navAlong) + (f.offM > 100 ? f.offM : 0), remainingSeconds(p, _navAlong));
+    return Material(
+      elevation: 6,
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+        child: Row(children: [
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(text, maxLines: 1, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            ),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC62828), minimumSize: const Size(0, 48)),
+            onPressed: _stopNav,
+            icon: const Icon(Icons.stop),
+            label: const Text('Стоп', style: TextStyle(fontSize: 18)),
+          ),
+        ]),
+      ),
+    );
   }
 
   Future<void> _onStyleLoaded() async {
@@ -1819,6 +2065,19 @@ class _MapScreenState extends State<MapScreen> {
         header,
         if (_alts.length > 1)
           for (var i = 0; i < _alts.length; i++) _altRow(i),
+        if (!_navActive)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56), backgroundColor: const Color(0xFF2E7D32)),
+                onPressed: _startNav,
+                icon: const Icon(Icons.navigation, size: 28),
+                label: const Text('Поехали', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ),
         if (_cardOpen) ...[
           for (final st in r.stages)
             Padding(
@@ -2031,6 +2290,7 @@ class _MapScreenState extends State<MapScreen> {
     _compassSub?.cancel();
     _noSignalTimer?.cancel();
     _posSub?.cancel();
+    if (_navActive) WakelockPlus.disable().catchError((Object e, StackTrace st) {});
     _rec?.live.removeListener(_onRecLive);
     _rec?.snapshot.removeListener(_onRecSnap);
     _bearing.dispose();
@@ -2085,7 +2345,7 @@ class _MapScreenState extends State<MapScreen> {
           ),
         ],
       ),
-      floatingActionButton: style == null
+      floatingActionButton: style == null || _navActive
           ? null
           : FloatingActionButton.extended(
               heroTag: 'add-point',
@@ -2175,7 +2435,7 @@ class _MapScreenState extends State<MapScreen> {
                 ),
                 // Кнопки масштаба в правом верхнем углу карты.
                 Positioned(
-                  top: 12,
+                  top: 12 + (_navActive ? 80.0 : 0),
                   right: 12,
                   child: Material(
                     elevation: 4,
@@ -2205,7 +2465,7 @@ class _MapScreenState extends State<MapScreen> {
                 ),
                 // Где я / Метка / Вернуться — слева сверху.
                 Positioned(
-                  top: 12,
+                  top: 12 + (_navActive ? 80.0 : 0),
                   left: 12,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -2232,7 +2492,7 @@ class _MapScreenState extends State<MapScreen> {
                 // Роза ветров (нажатие: север вверх) и под ней кнопка компаса (слежение за телефоном).
                 // Колонка справа под кнопками масштаба; выше карточки маршрута.
                 Positioned(
-                  top: 12 + 121 + 10,
+                  top: 12 + 121 + 10 + (_navActive ? 80.0 : 0),
                   right: 12 + 0,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -2302,6 +2562,10 @@ class _MapScreenState extends State<MapScreen> {
                     ],
                   ),
                 ),
+                if (_navActive) ...[
+                  Positioned(top: 8, left: 8, right: 8, child: _navBanner()),
+                  Positioned(left: 8, right: 8, bottom: 12, child: _navBottom()),
+                ],
                 // Подсказка: чужих избушек нет, пока не скачан пакет «Подписи и данные».
                 if (MapLayersState.huts && _hutDataMissing)
                   Positioned(
@@ -2346,7 +2610,7 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                     ),
                   ),
-                if (_status.isNotEmpty || _mm != null || _infoChips().isNotEmpty)
+                if (_status.isNotEmpty || (_mm != null && !_navActive) || _infoChips().isNotEmpty)
                   Positioned(
                     // Над кнопкой «Точка», чтобы не перекрывать её. Сверху плашки (запись трека, возврат по треку,
                     // азимут до точки), ниже карточка маршрута или сообщение.
@@ -2358,7 +2622,7 @@ class _MapScreenState extends State<MapScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         ..._infoChips(),
-                        if (_status.isNotEmpty || _mm != null)
+                        if (_status.isNotEmpty || (_mm != null && !_navActive))
                           SizedBox(
                             width: double.infinity,
                             child: Padding(
@@ -2372,7 +2636,7 @@ class _MapScreenState extends State<MapScreen> {
                                     mainAxisSize: MainAxisSize.min,
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      if (_mm != null) _routeCard(_mm!) else Text(_status),
+                                      if (_mm != null && !_navActive) _routeCard(_mm!) else Text(_status),
                                     ],
                                   ),
                                 ),

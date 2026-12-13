@@ -23,13 +23,19 @@ double distM(GeoPt a, GeoPt b) => distanceKm(a.lat, a.lon, b.lat, b.lon) * 1000;
 double azimuth(GeoPt a, GeoPt b) => bearingDeg(a.lat, a.lon, b.lat, b.lon);
 
 /// Длина ломаной, метры.
-double pathLengthM(List<GeoPt> pts) {
+/// [skipStepTo]: номера точек, к которым шаг от прошлой не считается (запись ставили на паузу, прямая через паузу не путь).
+double pathLengthM(List<GeoPt> pts, {Set<int> skipStepTo = const {}}) {
   var s = 0.0;
   for (var i = 1; i < pts.length; i++) {
+    if (skipStepTo.contains(i)) continue;
     s += distM(pts[i - 1], pts[i]);
   }
   return s;
 }
+
+/// Для трека, записанного задом наперёд ([n] точек): какие шаги пропускать, если в исходном порядке
+/// пропускались шаги к точкам [skipStepTo].
+Set<int> reversedSkips(int n, Set<int> skipStepTo) => {for (final k in skipStepTo) n - k};
 
 /// Расстояние в метрах простыми словами: «850 м», «4,2 км», «120 км».
 String distanceTextRu(double meters) {
@@ -89,7 +95,7 @@ class PathProgress {
 }
 
 /// Прогресс движения по линии [path] (одна точка и больше). Ближайшая точка среди вершин.
-PathProgress? progressAlong(List<GeoPt> path, GeoPt me) {
+PathProgress? progressAlong(List<GeoPt> path, GeoPt me, {Set<int> skipStepTo = const {}}) {
   if (path.isEmpty) return null;
   var best = 0;
   var bestD = double.infinity;
@@ -100,7 +106,7 @@ PathProgress? progressAlong(List<GeoPt> path, GeoPt me) {
       best = i;
     }
   }
-  final rest = pathLengthM(path.sublist(best));
+  final rest = pathLengthM(path.sublist(best), skipStepTo: {for (final k in skipStepTo) if (k > best) k - best});
   return PathProgress(offPathM: bestD, remainingM: rest, nearestIndex: best);
 }
 

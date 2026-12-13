@@ -62,6 +62,9 @@ class TrackRecorder {
   DateTime? _startedAt;
   RecState _state = RecState.idle;
 
+  /// Первая точка после паузы: помечается в базе скоростью -1, чтобы шаг через паузу не считался путём.
+  bool _newSegment = false;
+
   /// Не точнее этого (метры) точки пропускаем: в помещении и в начале GPS даёт «прыжки».
   static const double maxAccuracyM = 50;
 
@@ -165,9 +168,10 @@ class TrackRecorder {
       lon: p.longitude,
       time: p.timestamp,
       ele: p.altitude.isFinite ? p.altitude : null,
-      speed: p.speed.isFinite && p.speed >= 0 ? p.speed : null,
+      speed: _newSegment ? kSegmentStartSpeed : (p.speed.isFinite && p.speed >= 0 ? p.speed : null),
       accuracy: p.accuracy.isFinite ? p.accuracy : null,
     ));
+    _newSegment = false;
     _seq++;
     live.value = [...live.value, cur];
     _publish();
@@ -201,6 +205,7 @@ class TrackRecorder {
     if (_state != RecState.paused) return;
     _state = RecState.recording;
     _last = null; // не считаем «прыжок» за время паузы как пройденный путь
+    _newSegment = true;
     _listen();
     _publish();
   }
