@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Запись трека держит процессор включённым при выключенном экране (enableWakeLock). Без этого разрешения запись падала с ошибкой «WAKE_LOCK». -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Не требуем железо: эмуляторы (BlueStacks) и планшеты часто без GPS, сенсорного экрана или телефонии,
          и тогда установка отклоняется как «несовместимо с устройством». -->

@@ -159,7 +159,7 @@ void main() {
   });
 
   test(
-    'миграция 3 -> 12: старая база получает таблицы переправ и каталога',
+    'миграция 3 -> 13: старая база получает таблицы переправ и каталога',
     () async {
       final path = '${Directory.systemTemp.createTempSync('mn').path}/m.db';
       final v3 = await AppDatabase.openWith(
@@ -183,7 +183,8 @@ void main() {
       ]) {
         expect(await AppDatabase.tableExists(v12.db, t), isTrue, reason: t);
       }
-      expect(await v12.db.getVersion(), 12);
+      expect(await v12.db.getVersion(), AppDatabase.schemaVersion);
+      expect(AppDatabase.schemaVersion, 13);
       await v12.db.close();
     },
   );

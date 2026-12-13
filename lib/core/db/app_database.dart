@@ -5,6 +5,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../app/regions.dart';
 import '../../features/crossings/crossing_marks.dart' show kCrossingMarksDdl;
 import '../../features/huts/hut_catalog.dart' show kHutCatalogDdl;
+import '../../features/track/track_repository.dart' show migrateTracksToV13;
 
 /// Локальная БД приложения (SQLite). Схема лежит в assets/db/schema.sql.
 ///
@@ -22,7 +23,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 12;
+  static const int schemaVersion = 13;
 
   static AppDatabase? _instance;
 
@@ -59,12 +60,14 @@ class AppDatabase {
           if (v >= 3) await migrateToV3(db);
           if (v >= 11) await migrateToV11(db);
           if (v >= 12) await migrateToV12(db);
+          if (v >= 13) await migrateTracksToV13(db);
         },
         onUpgrade: (db, oldV, newV) async {
           if (oldV < 2 && newV >= 2) await migrateToV2(db);
           if (oldV < 3 && newV >= 3) await migrateToV3(db);
           if (oldV < 11 && newV >= 11) await migrateToV11(db);
           if (oldV < 12 && newV >= 12) await migrateToV12(db);
+          if (oldV < 13 && newV >= 13) await migrateTracksToV13(db);
         },
       ),
     );

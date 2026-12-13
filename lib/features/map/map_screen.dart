@@ -49,6 +49,11 @@ import 'offline_style.dart';
 import 'points_layer.dart';
 import 'rivers_layer.dart';
 import 'compass_math.dart';
+import 'downloaded_areas.dart';
+import '../../core/geo/track_math.dart';
+import '../track/saved_tracks_screen.dart';
+import '../track/track_recorder.dart';
+import '../track/track_repository.dart';
 import 'wind_rose.dart';
 import '../routing/route_failure.dart';
 import '../routing/multimodal/multimodal_route.dart';
@@ -89,6 +94,7 @@ class MapLayersState {
   static FishingFilter fishingFilter = const FishingFilter();
   static bool huts = true;
   static bool rivers = false;
+  static bool areas = true;
   static MapMode mode = MapMode.hybrid;
 }
 
@@ -273,6 +279,7 @@ class _MapScreenState extends State<MapScreen> {
     if (!mounted) return;
     RegionData.invalidate();
     await _loadOsmHuts();
+    await _loadAreas();
     await _setMode(MapLayersState.mode);
   }
 
@@ -401,6 +408,8 @@ class _MapScreenState extends State<MapScreen> {
       await _loadOsmHuts();
       final db = await dbFuture;
       if (!mounted) return;
+      if (db != null) _initRecorder(db);
+      _areas = await findDownloadedAreas();
       Diag.stage('карта: создание виджета MapLibre');
       setState(() {
         _style = style;
@@ -446,6 +455,7 @@ class _MapScreenState extends State<MapScreen> {
   /// Нажатие на розу ветров: выключить слежение за компасом и повернуть карту на север, без наклона.
   Future<void> _resetNorth() async {
     if (_following) _stopCompass();
+    if (_courseUp) _stopCourse();
     final c = _controller;
     final cam = c?.cameraPosition;
     if (c == null || cam == null) return;
@@ -487,6 +497,15 @@ class _MapScreenState extends State<MapScreen> {
       _stopCompass();
       return;
     }
+    if (_courseUp) {
+      _stopCourse();
+      return;
+    }
+    _startPhoneCompass();
+  }
+
+  void _startPhoneCompass() {
+    if (_courseUp) _stopCourse();
     Stream<CompassEvent>? events;
     try {
       events = FlutterCompass.events;
@@ -536,6 +555,486 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
+  // ---- Режимы компаса, курс по GPS, азимут до точки, треки ----
+  bool _courseUp = false;
+  double? _course; // последний известный курс (направление движения), градусы
+  double _speedKmh = 0;
+  GeoPt? _prevFix;
+  DateTime _prevFixAt = DateTime.fromMillisecondsSinceEpoch(0);
+  StreamSubscription<Position>? _posSub;
+
+  LatLng? _target;
+  String _targetName = '';
+  List<GeoPt>? _back; // линия «Вернуться по треку» (трек задом наперёд)
+  PathProgress? _backProg;
+  List<GeoPt>? _shown; // трек, показанный на карте
+  String _shownName = '';
+  List<DownloadedArea> _areas = const [];
+  TrackRecorder? _rec;
+
+  Map<String, dynamic> _lineFc(List<GeoPt>? pts) => pts == null || pts.length < 2
+      ? _empty
+      : {
+          'type': 'FeatureCollection',
+          'features': [
+            {
+              'type': 'Feature',
+              'properties': <String, Object?>{},
+              'geometry': {
+                'type': 'LineString',
+                'coordinates': [for (final q in pts) [q.lon, q.lat]],
+              },
+            },
+          ],
+        };
+
+  GeoPt? get _meGeo => _me == null ? null : GeoPt(_me!.latitude, _me!.longitude);
+
+  /// Есть ли разрешение и включён ли GPS; иначе пишет причину на экран.
+  Future<bool> _gpsAllowed() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        _compassMessage('Геолокация выключена: включите GPS в телефоне.');
+        return false;
+      }
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+        _compassMessage('Нет разрешения на геолокацию. Разрешите её для приложения в настройках телефона.');
+        return false;
+      }
+      return true;
+    } catch (e, st) {
+      Diag.record('GPS (разрешения)', e, st);
+      return false;
+    }
+  }
+
+  /// Подписка на GPS нужна, пока включён режим «по ходу», выбрана точка или идёт возврат по треку.
+  void _syncPos() {
+    final need = _courseUp || _target != null || _back != null;
+    if (need && _posSub == null) {
+      try {
+        _posSub = Geolocator.getPositionStream(
+          locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 2),
+        ).listen(_onPos, onError: (Object e, StackTrace st) => Diag.record('GPS (поток)', e, st));
+      } catch (e, st) {
+        Diag.record('GPS (подписка)', e, st);
+      }
+    } else if (!need) {
+      _posSub?.cancel();
+      _posSub = null;
+    }
+  }
+
+  /// Новая точка GPS: курс и скорость (от датчика или по двум соседним точкам), линия до цели, возврат по треку.
+  void _onPos(Position pos) {
+    final ll = LatLng(pos.latitude, pos.longitude);
+    final cur = GeoPt(pos.latitude, pos.longitude);
+    _me = ll;
+    _setSource('me-src', _pointFc(ll));
+    var speed = pos.speed.isFinite && pos.speed > 0 ? pos.speed : 0.0;
+    double heading = pos.heading.isFinite ? pos.heading : -1;
+    if (speed < 0.5) {
+      // Датчик скорости молчит (так бывает на эмуляторе): считаем по сдвигу между точками.
+      final d = _prevFix == null ? null : deriveMotion(_prevFix!, _prevFixAt, cur, pos.timestamp);
+      if (d != null) {
+        speed = d.speedMps;
+        heading = d.courseDeg;
+      }
+    }
+    if (_prevFix == null || distM(_prevFix!, cur) >= 3) {
+      _prevFix = cur;
+      _prevFixAt = pos.timestamp;
+    }
+    _speedKmh = speed * 3.6;
+    final c = courseFromMotion(speedMps: speed, headingDeg: heading, lastCourse: _course);
+    if (c != null) _course = _course == null ? c : smoothHeading(_course!, c, k: 0.6);
+    if (_courseUp) {
+      final cam = _controller?.cameraPosition;
+      if (cam != null) {
+        _controller
+            ?.moveCamera(CameraUpdate.newCameraPosition(
+              CameraPosition(target: ll, zoom: cam.zoom, bearing: _course ?? cam.bearing, tilt: 0),
+            ))
+            .catchError((Object err, StackTrace st) {
+          Diag.record('Компас (поворот по ходу)', err, st);
+          return false;
+        });
+      }
+    }
+    _drawTargetLine();
+    _updateBackProgress();
+    if (mounted) setState(() {});
+  }
+
+  void _drawTargetLine() {
+    final me = _meGeo;
+    final t = _target;
+    _setSource('target-line-src', me != null && t != null ? _lineFc([me, GeoPt(t.latitude, t.longitude)]) : _empty);
+  }
+
+  void _stopCourse() {
+    _courseUp = false;
+    _syncPos();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _startCourse() async {
+    if (_following) _stopCompass();
+    if (!await _gpsAllowed()) return;
+    _courseUp = true;
+    _syncPos();
+    if (mounted) setState(() {});
+    final ll = await _locate();
+    if (ll != null) await _controller?.animateCamera(CameraUpdate.newLatLng(ll));
+    _compassMessage(_course == null
+        ? 'Карта повернётся по ходу движения, когда вы пойдёте быстрее 3 км/ч. Пока стоите: север сверху.'
+        : 'Карта поворачивается по ходу движения.');
+  }
+
+  /// Выбор режима: север сверху, по компасу телефона, по ходу движения.
+  Future<void> _compassMenu() async {
+    final cur = _courseUp ? 'course' : (_following ? 'phone' : 'north');
+    Widget item(BuildContext ctx, String v, IconData icon, String title, String sub) => ListTile(
+          leading: Icon(icon, size: 30),
+          title: Text(title, style: const TextStyle(fontSize: 18)),
+          subtitle: Text(sub),
+          trailing: cur == v ? const Icon(Icons.check_circle, color: Color(0xFF2E7D32)) : null,
+          onTap: () => Navigator.pop(ctx, v),
+        );
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Text('Как поворачивать карту', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+            ),
+            item(ctx, 'north', Icons.north, 'Север сверху', 'Карта не поворачивается'),
+            item(ctx, 'phone', Icons.explore, 'По компасу телефона', 'Карта поворачивается, как вы держите телефон'),
+            item(ctx, 'course', Icons.navigation, 'По ходу движения', 'Карта поворачивается по GPS, когда вы идёте быстрее 3 км/ч'),
+          ],
+        ),
+      ),
+    );
+    if (v == null || !mounted) return;
+    switch (v) {
+      case 'north':
+        await _resetNorth();
+      case 'phone':
+        if (_courseUp) _stopCourse();
+        if (!_following) _startPhoneCompass();
+      case 'course':
+        await _startCourse();
+    }
+  }
+
+  // ---- Азимут и расстояние до выбранной точки ----
+  Future<void> _setTarget(LatLng p, String name) async {
+    _target = p;
+    _targetName = name;
+    if (mounted) setState(() {});
+    await _setSource('target-src', _pointFc(p));
+    _syncPos();
+    if (_me == null) await _locate();
+    _drawTargetLine();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _clearTarget() async {
+    _target = null;
+    _syncPos();
+    await _setSource('target-src', _empty);
+    await _setSource('target-line-src', _empty);
+    if (mounted) setState(() {});
+  }
+
+  // ---- Запись трека ----
+  Future<void> _fitPts(List<GeoPt> pts) async {
+    if (pts.isEmpty) return;
+    final b = boundsOf(pts);
+    try {
+      await _controller?.animateCamera(CameraUpdate.newLatLngBounds(
+        LatLngBounds(southwest: LatLng(b[0], b[1]), northeast: LatLng(b[2], b[3])),
+        left: 60, top: 120, right: 100, bottom: 160,
+      ));
+    } catch (e, st) {
+      Diag.record('Карта (показать трек)', e, st);
+    }
+  }
+
+  void _initRecorder(AppDatabase db) {
+    final rec = TrackRecorder.instance ??= TrackRecorder(repo: TrackRepository(db));
+    _rec = rec;
+    rec.live.addListener(_onRecLive);
+    rec.snapshot.addListener(_onRecSnap);
+  }
+
+  void _onRecLive() => _setSource('rec-src', _lineFc(_rec?.live.value));
+  void _onRecSnap() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _startRec() async {
+    final rec = _rec;
+    if (rec == null) {
+      _compassMessage('База данных не открылась: запись трека недоступна (см. журнал ошибок).');
+      return;
+    }
+    final r = await rec.start();
+    switch (r) {
+      case RecStart.ok:
+        _compassMessage('Запись трека началась. В шторке видно уведомление «Идёт запись трека»; запись рассчитана на работу и при выключенном экране.');
+      case RecStart.noPermission:
+        _compassMessage('Нет разрешения на геолокацию. Разрешите её для приложения в настройках телефона.');
+      case RecStart.gpsOff:
+        _compassMessage('Геолокация выключена: включите GPS в телефоне.');
+      case RecStart.failed:
+        _compassMessage('Запись не началась. Причина записана в журнал ошибок.');
+    }
+  }
+
+  Future<void> _stopRec() async {
+    final id = await _rec?.stop();
+    _compassMessage(id == null
+        ? 'Трек слишком короткий (меньше двух точек), он не сохранён.'
+        : 'Трек сохранён. Он в списке «Трек» → «Сохранённые треки».');
+  }
+
+  Future<void> _openSavedTracks() async {
+    final db = _db;
+    if (db == null) return;
+    final repo = TrackRepository(db);
+    final ch = await Navigator.of(context).push<TrackChoice>(
+      MaterialPageRoute(builder: (_) => SavedTracksScreen(repo: repo)),
+    );
+    if (ch == null || !mounted) return;
+    try {
+      final pts = [for (final q in await repo.points(ch.track.id)) q.geo];
+      if (pts.length < 2) {
+        _compassMessage('В этом треке меньше двух точек.');
+        return;
+      }
+      if (ch.action == TrackAction.show) {
+        _shown = pts;
+        _shownName = ch.track.name;
+        await _setSource('track-src', _lineFc(pts));
+        await _fitPts(pts);
+      } else {
+        await _startBack(pts);
+      }
+      if (mounted) setState(() {});
+    } catch (e, st) {
+      Diag.record('Трек (показать)', e, st);
+      _compassMessage('Не удалось открыть трек: $e');
+    }
+  }
+
+  /// «Вернуться по треку»: линия идёт от конца трека к началу; считаем, сколько осталось.
+  Future<void> _startBack(List<GeoPt> trackPts) async {
+    _back = trackPts.reversed.toList();
+    _backProg = null;
+    await _setSource('back-src', _lineFc(_back));
+    _syncPos();
+    // Обновляем место, чтобы остаток считался от текущего положения, а не от старой точки.
+    await _locate();
+    _updateBackProgress(allowFinish: false);
+    final fit = <GeoPt>[...trackPts.reversed];
+    final meNow = _meGeo;
+    if (meNow != null) fit.add(meNow);
+    await _fitPts(fit);
+    _compassMessage('Идите по бирюзовой линии: это ваш трек в обратную сторону. Внизу видно, сколько осталось.');
+  }
+
+  void _updateBackProgress({bool allowFinish = true}) {
+    final b = _back;
+    final me = _meGeo;
+    if (b == null || me == null) return;
+    final pr = progressAlong(b, me);
+    _backProg = pr;
+    if (allowFinish && pr != null && pr.remainingM < 25 && pr.nearestIndex >= b.length - 2) {
+      _compassMessage('Вы вернулись к началу трека.');
+      _clearBack();
+    }
+  }
+
+  Future<void> _clearBack() async {
+    _back = null;
+    _backProg = null;
+    _syncPos();
+    await _setSource('back-src', _empty);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _clearShown() async {
+    _shown = null;
+    await _setSource('track-src', _empty);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _trackMenu() async {
+    final rec = _rec;
+    if (rec == null) {
+      _compassMessage('База данных не открылась: треки недоступны (см. журнал ошибок).');
+      return;
+    }
+    final s = rec.snapshot.value;
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Text(
+                s.state == RecState.idle
+                    ? 'Трек'
+                    : '${s.state == RecState.paused ? 'Пауза' : 'Идёт запись'}: ${distanceTextRu(s.distanceM)}, точек ${s.points}',
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+              ),
+            ),
+            if (s.state == RecState.idle)
+              ListTile(
+                leading: const Icon(Icons.fiber_manual_record, color: Color(0xFFC62828), size: 30),
+                title: const Text('Начать запись', style: TextStyle(fontSize: 18)),
+                subtitle: const Text('Рассчитана на работу и при выключенном экране'),
+                onTap: () => Navigator.pop(ctx, 'start'),
+              ),
+            if (s.state == RecState.recording)
+              ListTile(
+                leading: const Icon(Icons.pause_circle, size: 30),
+                title: const Text('Пауза', style: TextStyle(fontSize: 18)),
+                onTap: () => Navigator.pop(ctx, 'pause'),
+              ),
+            if (s.state == RecState.paused)
+              ListTile(
+                leading: const Icon(Icons.play_circle, size: 30),
+                title: const Text('Продолжить запись', style: TextStyle(fontSize: 18)),
+                onTap: () => Navigator.pop(ctx, 'resume'),
+              ),
+            if (s.state != RecState.idle)
+              ListTile(
+                leading: const Icon(Icons.stop_circle, color: Color(0xFFC62828), size: 30),
+                title: const Text('Закончить и сохранить', style: TextStyle(fontSize: 18)),
+                onTap: () => Navigator.pop(ctx, 'stop'),
+              ),
+            ListTile(
+              leading: const Icon(Icons.timeline, size: 30),
+              title: const Text('Сохранённые треки', style: TextStyle(fontSize: 18)),
+              subtitle: const Text('Показать на карте, вернуться по треку, выгрузить в GPX'),
+              onTap: () => Navigator.pop(ctx, 'list'),
+            ),
+            if (_back != null)
+              ListTile(
+                leading: const Icon(Icons.close, size: 30),
+                title: const Text('Закончить возврат по треку', style: TextStyle(fontSize: 18)),
+                onTap: () => Navigator.pop(ctx, 'endback'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (v == null || !mounted) return;
+    switch (v) {
+      case 'start':
+        await _startRec();
+      case 'pause':
+        await rec.pause();
+      case 'resume':
+        await rec.resume();
+      case 'stop':
+        await _stopRec();
+      case 'list':
+        await _openSavedTracks();
+      case 'endback':
+        await _clearBack();
+    }
+  }
+
+  Future<void> _loadAreas() async {
+    _areas = await findDownloadedAreas();
+    await _setSource('areas-src', MapLayersState.areas ? downloadedAreasGeoJson(_areas) : _empty);
+  }
+
+  Widget _chip(IconData icon, String text, {Color color = const Color(0xFF37474F), VoidCallback? onClose, VoidCallback? onTap}) => Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Material(
+          elevation: 4,
+          color: const Color(0xF2FFFFFF),
+          borderRadius: BorderRadius.circular(22),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(22),
+            onTap: onTap,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(12, 6, onClose == null ? 12 : 4, 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 22, color: color),
+                  const SizedBox(width: 6),
+                  Flexible(child: Text(text, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
+                  if (onClose != null)
+                    InkResponse(
+                      onTap: onClose,
+                      radius: 20,
+                      child: const Padding(padding: EdgeInsets.all(6), child: Icon(Icons.close, size: 20)),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+  /// Плашки внизу слева: запись трека, возврат по треку, азимут до точки, показанный трек.
+  List<Widget> _infoChips() {
+    final out = <Widget>[];
+    final s = _rec?.snapshot.value;
+    if (s != null && s.state != RecState.idle) {
+      out.add(_chip(
+        s.state == RecState.paused ? Icons.pause_circle : Icons.fiber_manual_record,
+        '${s.state == RecState.paused ? 'Пауза' : 'Запись'}: ${distanceTextRu(s.distanceM)}',
+        color: const Color(0xFFC62828),
+        onTap: _trackMenu,
+      ));
+    }
+    final bp = _backProg;
+    if (_back != null) {
+      final text = bp == null
+          ? 'Возврат по треку: определяю, где вы…'
+          : bp.offPathM > 100
+              ? 'Возврат по треку: до линии ${distanceTextRu(bp.offPathM)}, потом ${distanceTextRu(bp.remainingM)}'
+              : 'Возврат по треку: осталось ${distanceTextRu(bp.remainingM)}';
+      out.add(_chip(Icons.u_turn_left, text, color: const Color(0xFF00897B), onClose: _clearBack));
+    }
+    final t = _target;
+    if (t != null) {
+      final me = _meGeo;
+      out.add(_chip(
+        Icons.straight,
+        me == null ? '$_targetName: определяю, где вы…' : '$_targetName: ${azimuthDistanceRu(me, GeoPt(t.latitude, t.longitude))}',
+        color: const Color(0xFF6A1B9A),
+        onClose: _clearTarget,
+      ));
+    }
+    if (_shown != null) {
+      out.add(_chip(Icons.timeline, '$_shownName: ${distanceTextRu(pathLengthM(_shown!))}',
+          color: const Color(0xFFEF6C00), onClose: _clearShown));
+    }
+    if (_courseUp) {
+      out.add(_chip(
+        Icons.navigation,
+        _course == null ? 'По ходу: жду движения (быстрее 3 км/ч)' : 'По ходу: ${headingLabelRu(_course!)}, ${_speedKmh.round()} км/ч',
+        color: const Color(0xFF2E7D32),
+      ));
+    }
+    return out;
+  }
+
   Future<void> _onStyleLoaded() async {
     final gen = _styleGen;
     try {
@@ -558,6 +1057,10 @@ class _MapScreenState extends State<MapScreen> {
     final db = _db;
     if (c == null || db == null) return;
     _layersReady = false;
+    // Скачанные области: самый нижний слой.
+    await c.addGeoJsonSource('areas-src', MapLayersState.areas ? downloadedAreasGeoJson(_areas) : _empty);
+    await c.addFillLayer('areas-src', 'areas-fill', const FillLayerProperties(fillColor: '#2E7D32', fillOpacity: 0.12));
+    await c.addLineLayer('areas-src', 'areas-line', const LineLayerProperties(lineColor: '#2E7D32', lineOpacity: 0.85, lineWidth: 3));
     _salt.styleGone();
     _fish.styleGone();
     final grounds = await HuntingGroundRepository(db)
@@ -608,6 +1111,18 @@ class _MapScreenState extends State<MapScreen> {
         lineWidth: 5,
       ),
     );
+    // Треки: показанный (оранжевый), возврат (бирюзовый), идущая запись (красный).
+    await c.addGeoJsonSource('track-src', _lineFc(_shown));
+    await c.addLineLayer('track-src', 'track-line', const LineLayerProperties(lineColor: '#EF6C00', lineWidth: 5, lineOpacity: 0.9));
+    await c.addGeoJsonSource('back-src', _lineFc(_back));
+    await c.addLineLayer('back-src', 'back-line', const LineLayerProperties(lineColor: '#00897B', lineWidth: 6, lineOpacity: 0.95));
+    await c.addGeoJsonSource('rec-src', _lineFc(_rec?.live.value));
+    await c.addLineLayer('rec-src', 'rec-line', const LineLayerProperties(lineColor: '#C62828', lineWidth: 5, lineOpacity: 0.95));
+    await c.addGeoJsonSource('target-line-src', _empty);
+    await c.addLineLayer('target-line-src', 'target-line', const LineLayerProperties(lineColor: '#6A1B9A', lineWidth: 2.5, lineOpacity: 0.9));
+    await c.addGeoJsonSource('target-src', _pointFc(_target));
+    await c.addCircleLayer('target-src', 'target-circle', const CircleLayerProperties(
+        circleRadius: 10, circleColor: '#00000000', circleStrokeColor: '#6A1B9A', circleStrokeWidth: 4));
     await c.addGeoJsonSource('mark-src', _pointFc(_mark));
     await c.addCircleLayer(
       'mark-src',
@@ -650,6 +1165,7 @@ class _MapScreenState extends State<MapScreen> {
     );
     if (gen != _styleGen) return; // стиль уже сменился: слои добавит следующая загрузка
     _layersReady = true;
+    _drawTargetLine();
     if (widget.routeToFocus && widget.focusLat != null && !_routedToFocus) {
       _routedToFocus = true;
       await _buildRoute(LatLng(widget.focusLat!, widget.focusLon!));
@@ -752,6 +1268,15 @@ class _MapScreenState extends State<MapScreen> {
                 },
                 icon: const Icon(Icons.flag, color: Color(0xFFD32F2F)),
                 label: const Text('Маршрут сюда', style: TextStyle(fontSize: 17)),
+              ),
+              const SizedBox(height: 6),
+              FilledButton.tonalIcon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _setTarget(LatLng(h.lat, h.lon), h.name.isEmpty ? 'Избушка' : h.name);
+                },
+                icon: const Icon(Icons.straighten, color: Color(0xFF6A1B9A)),
+                label: const Text('Азимут и расстояние', style: TextStyle(fontSize: 17)),
               ),
               HutCatalogSection(hutKey: osmHutKey(h)),
             ],
@@ -975,6 +1500,14 @@ class _MapScreenState extends State<MapScreen> {
                     const SizedBox(width: 48),
                   ],
                 ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    btn(ctx, Icons.straighten, const Color(0xFF6A1B9A), 'Азимут и расстояние', 'az'),
+                    const Expanded(child: SizedBox()),
+                    const SizedBox(width: 48),
+                  ],
+                ),
               ],
             ],
           ),
@@ -988,6 +1521,8 @@ class _MapScreenState extends State<MapScreen> {
         await _open(FishingEditScreen(lat: p.latitude, lon: p.longitude));
       case 'hut':
         await _open(HutEditScreen(lat: p.latitude, lon: p.longitude));
+      case 'az':
+        await _setTarget(p, 'Точка');
       case 'to':
         await _buildRoute(p);
       case 'from':
@@ -998,6 +1533,7 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _onLongClick(Point<double> _, LatLng point) async {
     if (_pointerMoved) return; // это было перетаскивание, а не долгое нажатие
+    unawaited(_setTarget(point, 'Точка'));
     await _pointMenu(point, withRoute: true);
   }
 
@@ -1046,6 +1582,15 @@ class _MapScreenState extends State<MapScreen> {
                 subtitle: const Text('Из пакета «Реки и паромы», крупные толще'),
                 value: MapLayersState.rivers,
                 onChanged: (v) => setLocal(() => MapLayersState.rivers = v),
+              ),
+              SwitchListTile(
+                title: const Text('Скачанные области', style: TextStyle(fontSize: 18)),
+                subtitle: const Text('Зелёная рамка: где скачаны карта, дороги или спутник (рамка примерная)'),
+                value: MapLayersState.areas,
+                onChanged: (v) {
+                  setLocal(() => MapLayersState.areas = v);
+                  _loadAreas();
+                },
               ),
               SwitchListTile(
                 title: const Text('Солонцы', style: TextStyle(fontSize: 18)),
@@ -1485,6 +2030,9 @@ class _MapScreenState extends State<MapScreen> {
     _controller?.removeListener(_onCameraChanged);
     _compassSub?.cancel();
     _noSignalTimer?.cancel();
+    _posSub?.cancel();
+    _rec?.live.removeListener(_onRecLive);
+    _rec?.snapshot.removeListener(_onRecSnap);
     _bearing.dispose();
     _valhalla.close().catchError((_) {});
     super.dispose();
@@ -1667,6 +2215,12 @@ class _MapScreenState extends State<MapScreen> {
                       _sideButton(Icons.push_pin, 'Метка', _setMark),
                       const SizedBox(height: 8),
                       _sideButton(Icons.u_turn_left, 'Вернуться', _returnToMark),
+                      const SizedBox(height: 8),
+                      _sideButton(
+                        (_rec?.snapshot.value.state ?? RecState.idle) == RecState.idle ? Icons.timeline : Icons.fiber_manual_record,
+                        (_rec?.snapshot.value.state ?? RecState.idle) == RecState.idle ? 'Трек' : 'Запись',
+                        _trackMenu,
+                      ),
                       // Для маршрута из этапов кнопка ✕ в карточке; здесь только для прямой линии.
                       if (_routeFc != null && _mm == null) ...[
                         const SizedBox(height: 8),
@@ -1689,16 +2243,45 @@ class _MapScreenState extends State<MapScreen> {
                       Material(
                         elevation: 4,
                         shape: const CircleBorder(),
-                        color: _following ? const Color(0xFF2E7D32) : Theme.of(context).colorScheme.surface,
-                        child: IconButton(
-                          tooltip: _following ? 'Выключить компас' : 'Компас: карта поворачивается за телефоном',
-                          iconSize: 30,
-                          padding: const EdgeInsets.all(10),
-                          color: _following ? Colors.white : const Color(0xFF37474F),
-                          icon: Icon(_following ? Icons.explore : Icons.explore_outlined),
-                          onPressed: _toggleCompass,
+                        color: (_following || _courseUp) ? const Color(0xFF2E7D32) : Theme.of(context).colorScheme.surface,
+                        child: Tooltip(
+                          message: (_following || _courseUp)
+                              ? 'Выключить компас. Удерживайте: выбор режима'
+                              : 'Компас: нажмите, карта повернётся за телефоном. Удерживайте: выбор режима',
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: _toggleCompass,
+                            onLongPress: _compassMenu,
+                            child: Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: Icon(
+                                _courseUp ? Icons.navigation : (_following ? Icons.explore : Icons.explore_outlined),
+                                size: 30,
+                                color: (_following || _courseUp) ? Colors.white : const Color(0xFF37474F),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
+                      if (!_following && !_courseUp)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 2),
+                          child: Text('режимы', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white, shadows: [Shadow(blurRadius: 3, color: Colors.black)])),
+                        ),
+                      if (_courseUp)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(color: const Color(0xDDFFFFFF), borderRadius: BorderRadius.circular(6)),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                              child: Text(
+                                _course == null ? 'по ходу' : headingLabelRu(_course!),
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (_following)
                         Padding(
                           padding: const EdgeInsets.only(top: 2),
@@ -1763,24 +2346,40 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                     ),
                   ),
-                if (_status.isNotEmpty || _mm != null)
+                if (_status.isNotEmpty || _mm != null || _infoChips().isNotEmpty)
                   Positioned(
-                    // Над кнопкой «Точка», чтобы не перекрывать её.
+                    // Над кнопкой «Точка», чтобы не перекрывать её. Сверху плашки (запись трека, возврат по треку,
+                    // азимут до точки), ниже карточка маршрута или сообщение.
                     left: 8,
                     right: 8,
                     bottom: 84,
-                    child: Card(
-                      key: _cardKey,
-                      child: Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (_mm != null) _routeCard(_mm!) else Text(_status),
-                          ],
-                        ),
-                      ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ..._infoChips(),
+                        if (_status.isNotEmpty || _mm != null)
+                          SizedBox(
+                            width: double.infinity,
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Card(
+                                key: _cardKey,
+                                margin: EdgeInsets.zero,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(8),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      if (_mm != null) _routeCard(_mm!) else Text(_status),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
               ],

@@ -166,7 +166,9 @@ class _RegionManagerScreenState extends State<RegionManagerScreen> {
                       padding: const EdgeInsets.all(16),
                       child: Text(
                         'Без пакетов карта показывает только обзор (мелкий масштаб). '
-                        'Свободно: ${_free == null ? '?' : formatBytes(_free!)} · список ${m.version}',
+                        'Свободно: ${_free == null ? '?' : formatBytes(_free!)} · список ${m.version}\n'
+                        'Регионы, где уже что-то скачано, на карте обведены зелёной рамкой '
+                        '(слой «Скачанные области» в «Слоях»). Рамка примерная, по прямоугольнику региона.',
                       ),
                     ),
                     if (m.find(kAllRegionsCode, PackLayer.roadsAll) != null) ...[
