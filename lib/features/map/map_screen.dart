@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:math' show Point;
 
@@ -7,6 +8,7 @@ import 'package:flutter/gestures.dart';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter_compass/flutter_compass.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:path/path.dart' as p;
@@ -46,6 +48,8 @@ import '../salt_licks/salt_lick_repository.dart';
 import 'offline_style.dart';
 import 'points_layer.dart';
 import 'rivers_layer.dart';
+import 'compass_math.dart';
+import 'wind_rose.dart';
 import '../routing/route_failure.dart';
 import '../routing/multimodal/multimodal_route.dart';
 import '../routing/multimodal/planner.dart';
@@ -418,6 +422,118 @@ class _MapScreenState extends State<MapScreen> {
   void _onMapCreated(MapLibreMapController c) {
     _controller = c;
     c.onFeatureTapped.add(_onFeatureTapped);
+    c.addListener(_onCameraChanged);
+  }
+
+  // ---- Роза ветров и компас ----
+  /// Азимут карты для розы ветров (обновляется при каждом движении камеры).
+  final ValueNotifier<double> _bearing = ValueNotifier<double>(0);
+  StreamSubscription<CompassEvent>? _compassSub;
+  Timer? _noSignalTimer;
+  bool _following = false;
+  double? _heading;
+  double? _appliedHeading;
+  DateTime _lastHeadingApply = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _onCameraChanged() {
+    final b = _controller?.cameraPosition?.bearing;
+    if (b != null && b.isFinite) {
+      final n = normDeg(b);
+      if ((n - _bearing.value).abs() > 0.01) _bearing.value = n;
+    }
+  }
+
+  /// Нажатие на розу ветров: выключить слежение за компасом и повернуть карту на север, без наклона.
+  Future<void> _resetNorth() async {
+    if (_following) _stopCompass();
+    final c = _controller;
+    final cam = c?.cameraPosition;
+    if (c == null || cam == null) return;
+    try {
+      await c.animateCamera(CameraUpdate.newCameraPosition(
+        CameraPosition(target: cam.target, zoom: cam.zoom, bearing: 0, tilt: 0),
+      ));
+      _bearing.value = 0;
+    } catch (e, st) {
+      Diag.record('Карта (роза ветров, поворот на север)', e, st);
+    }
+  }
+
+  void _compassMessage(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 6)));
+  }
+
+  void _stopCompass() {
+    _compassSub?.cancel();
+    _compassSub = null;
+    _noSignalTimer?.cancel();
+    _noSignalTimer = null;
+    _appliedHeading = null;
+    if (mounted) setState(() => _following = false);
+  }
+
+  void _noCompass(String why) {
+    Diag.note('Компас', 'Режим компаса не включился: $why');
+    _stopCompass();
+    _compassMessage('Компас недоступен: в телефоне нет датчика направления или он не отвечает. Карта осталась как была.');
+  }
+
+  /// Кнопка компаса: карта поворачивается вслед за телефоном (по магнитометру). Повторное нажатие выключает.
+  void _toggleCompass() {
+    if (_following) {
+      _stopCompass();
+      return;
+    }
+    Stream<CompassEvent>? events;
+    try {
+      events = FlutterCompass.events;
+    } catch (e, st) {
+      Diag.record('Компас (запуск датчика)', e, st);
+    }
+    if (events == null) {
+      _noCompass('датчик не найден (поток событий отсутствует)');
+      return;
+    }
+    var got = false;
+    setState(() {
+      _following = true;
+      _heading = null;
+      _appliedHeading = null;
+    });
+    _noSignalTimer = Timer(const Duration(seconds: 4), () {
+      if (!got) _noCompass('за 4 секунды не пришло ни одного значения');
+    });
+    _compassSub = events.listen(
+      (e) {
+        final h = headingFromSensor(e.heading);
+        if (h == null) {
+          if (!got) _noCompass('датчик не отдаёт направление (heading = null)');
+          return;
+        }
+        got = true;
+        _noSignalTimer?.cancel();
+        final smooth = _heading == null ? h : smoothHeading(_heading!, h);
+        _heading = smooth;
+        final now = DateTime.now();
+        if (shouldApplyHeading(_appliedHeading, smooth) &&
+            now.difference(_lastHeadingApply).inMilliseconds >= 120) {
+          _appliedHeading = smooth;
+          _lastHeadingApply = now;
+          _controller?.moveCamera(CameraUpdate.bearingTo(smooth)).catchError((Object err, StackTrace st) {
+            Diag.record('Компас (поворот карты)', err, st);
+            return false;
+          });
+        }
+        if (mounted) setState(() {});
+      },
+      onError: (Object err, StackTrace st) {
+        Diag.record('Компас (датчик)', err, st);
+        _noCompass('ошибка датчика: $err');
+      },
+    );
   }
 
   Future<void> _onStyleLoaded() async {
@@ -1366,6 +1482,10 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void dispose() {
     _controller?.onFeatureTapped.remove(_onFeatureTapped);
+    _controller?.removeListener(_onCameraChanged);
+    _compassSub?.cancel();
+    _noSignalTimer?.cancel();
+    _bearing.dispose();
     _valhalla.close().catchError((_) {});
     super.dispose();
   }
@@ -1552,6 +1672,50 @@ class _MapScreenState extends State<MapScreen> {
                         const SizedBox(height: 8),
                         _sideButton(Icons.close, 'Убрать маршрут', _clearRoute),
                       ],
+                    ],
+                  ),
+                ),
+                // Роза ветров (нажатие: север вверх) и под ней кнопка компаса (слежение за телефоном).
+                // Колонка справа под кнопками масштаба; выше карточки маршрута.
+                Positioned(
+                  top: 12 + 121 + 10,
+                  right: 12 + 0,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      WindRoseButton(bearing: _bearing, onTap: _resetNorth),
+                      const SizedBox(height: 8),
+                      Material(
+                        elevation: 4,
+                        shape: const CircleBorder(),
+                        color: _following ? const Color(0xFF2E7D32) : Theme.of(context).colorScheme.surface,
+                        child: IconButton(
+                          tooltip: _following ? 'Выключить компас' : 'Компас: карта поворачивается за телефоном',
+                          iconSize: 30,
+                          padding: const EdgeInsets.all(10),
+                          color: _following ? Colors.white : const Color(0xFF37474F),
+                          icon: Icon(_following ? Icons.explore : Icons.explore_outlined),
+                          onPressed: _toggleCompass,
+                        ),
+                      ),
+                      if (_following)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: const Color(0xDDFFFFFF),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                              child: Text(
+                                _heading == null ? 'ищу…' : headingLabelRu(_heading!),
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),

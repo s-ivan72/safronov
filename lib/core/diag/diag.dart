@@ -8,7 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 /// Метка сборки: показывается на экране, чтобы было видно, какая версия установлена.
-const String kBuildLabel = '0.3.0-dev';
+const String kBuildLabel = '0.3.0-dev4';
 
 /// Одна записанная ошибка.
 class DiagError {
