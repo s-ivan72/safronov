@@ -313,7 +313,7 @@ class MultimodalPlanner {
         s +
         switch (m) {
           TravelMode.foot || TravelMode.offRoad => 1,
-          TravelMode.car || TravelMode.boat => 2,
+          TravelMode.car || TravelMode.boat || TravelMode.bike => 2,
           TravelMode.ferry => 0,
         },
   );

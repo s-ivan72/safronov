@@ -10,7 +10,8 @@ enum TravelMode {
   ferry('Паром'),
   boat('Лодка'),
   foot('Пешком'),
-  offRoad('Без дороги');
+  offRoad('Без дороги'),
+  bike('Велосипед');
 
   const TravelMode(this.labelRu);
   final String labelRu;
@@ -22,6 +23,7 @@ enum TravelMode {
     TravelMode.boat => 1,
     TravelMode.foot => 2,
     TravelMode.offRoad => 3,
+    TravelMode.bike => 0,
   };
 }
 
@@ -34,6 +36,7 @@ class DefaultSpeeds {
     this.boatKmh = 15,
     this.footKmh = 4,
     this.offRoadKmh = 2,
+    this.bikeKmh = 15,
   });
 
   final double carKmh;
@@ -41,6 +44,7 @@ class DefaultSpeeds {
   final double boatKmh;
   final double footKmh;
   final double offRoadKmh;
+  final double bikeKmh;
 
   double of(TravelMode m) => switch (m) {
     TravelMode.car => carKmh,
@@ -48,6 +52,7 @@ class DefaultSpeeds {
     TravelMode.boat => boatKmh,
     TravelMode.foot => footKmh,
     TravelMode.offRoad => offRoadKmh,
+    TravelMode.bike => bikeKmh,
   };
 
   /// Время (сек) на [distanceM] метров при скорости по умолчанию для [m].

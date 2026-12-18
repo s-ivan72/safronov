@@ -25,4 +25,5 @@ String modeColorHex(TravelMode m) => switch (m) {
   TravelMode.boat => '#00897B',
   TravelMode.foot => '#D32F2F',
   TravelMode.offRoad => '#F57C00',
+  TravelMode.bike => '#6D4C41',
 };

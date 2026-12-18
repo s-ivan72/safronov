@@ -275,6 +275,8 @@ String stageChangeTextRu(NavEvent e) {
       return e.fromMode == TravelMode.boat ? 'высадка: дальше пешком' : 'пересадка: дальше пешком';
     case TravelMode.car:
       return 'пересадка: дальше на машине';
+    case TravelMode.bike:
+      return 'пересадка: дальше на велосипеде';
     case TravelMode.ferry:
       return 'паром: заезд на переправу';
     case TravelMode.offRoad:

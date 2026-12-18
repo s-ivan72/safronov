@@ -46,6 +46,8 @@ import '../routing/valhalla_service.dart';
 import '../salt_licks/salt_lick_edit_screen.dart';
 import '../salt_licks/salt_lick_repository.dart';
 import 'offline_style.dart';
+import 'online_style.dart';
+import '../routing/online/online_router.dart';
 import 'points_layer.dart';
 import 'rivers_layer.dart';
 import 'compass_math.dart';
@@ -98,6 +100,9 @@ class MapLayersState {
   static bool rivers = false;
   static bool areas = true;
   static MapMode mode = MapMode.hybrid;
+
+  /// Онлайн-карта (dev7) вместо офлайн-подложки. Офлайн-карты при этом не меняются.
+  static bool online = false;
 }
 
 class _MapScreenState extends State<MapScreen> {
@@ -146,6 +151,8 @@ class _MapScreenState extends State<MapScreen> {
   OfflineStyle? _style;
   AppDatabase? _db;
   final _valhalla = ValhallaService();
+  final _online = OnlineRouter();
+  int _routeGen = 0;
   String _status = '';
   bool _layersReady = false;
 
@@ -286,6 +293,7 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _clearRoute() async {
+    _routeGen++;
     if (_navActive) _stopNav();
     _routeFc = null;
     _mm = null;
@@ -407,8 +415,16 @@ class _MapScreenState extends State<MapScreen> {
             Diag.record('Карта (БД)', e, st);
             return null;
           });
-      final style = await loadOfflineStyle(widget.region, MapLayersState.mode);
-      await _loadOsmHuts();
+      var style = await loadOfflineStyle(widget.region, MapLayersState.mode);
+    if (MapLayersState.online) {
+      try {
+        style = OfflineStyle(await loadOnlineStyle(), hasBasemap: true, mode: MapLayersState.mode);
+      } catch (e) {
+        MapLayersState.online = false;
+        Diag.note('Онлайн-карта', 'не загрузилась при открытии: $e');
+      }
+    }
+    await _loadOsmHuts();
       final db = await dbFuture;
       if (!mounted) return;
       if (db != null) _initRecorder(db);
@@ -1544,9 +1560,28 @@ class _MapScreenState extends State<MapScreen> {
     _setStatus('${n.name} (${n.kindRu})');
   }
 
+  Future<void> _setOnline(bool on) async {
+    MapLayersState.online = on;
+    await _setMode(MapLayersState.mode);
+  }
+
   Future<void> _setMode(MapMode m) async {
     MapLayersState.mode = m;
-    final st = await loadOfflineStyle(widget.region, m);
+    OfflineStyle st;
+    var onlineFailed = '';
+    if (MapLayersState.online) {
+      try {
+        final json = await loadOnlineStyle();
+        st = OfflineStyle(json, hasBasemap: true, mode: m);
+      } catch (e) {
+        MapLayersState.online = false;
+        onlineFailed = 'Онлайн-карта не загрузилась (нужен интернет): $e. Показана офлайн-карта.';
+        Diag.note('Онлайн-карта', 'не загрузилась: $e');
+        st = await loadOfflineStyle(widget.region, m);
+      }
+    } else {
+      st = await loadOfflineStyle(widget.region, m);
+    }
     if (!mounted) return;
     if (st.json == _style?.json) return; // тот же стиль: карта не перезагружается, слои на месте
     // Стиль меняется: старые источники и слои пропадут. До загрузки нового стиля точки не обновляем.
@@ -1556,6 +1591,7 @@ class _MapScreenState extends State<MapScreen> {
     _fish.styleGone();
     setState(() {
       if (!st.overviewOnly && _status.startsWith('Подробная карта региона не скачана')) _status = '';
+      if (onlineFailed.isNotEmpty) _status = onlineFailed;
       _style = st;
       if (m != MapMode.scheme && st.mode == MapMode.scheme) {
         _status = 'Спутник для региона не скачан: показана схема. Скачайте «Спутник z≤12» в «Регионы и пакеты».';
@@ -1801,11 +1837,22 @@ class _MapScreenState extends State<MapScreen> {
                   selected: {MapLayersState.mode},
                   onSelectionChanged: (v) {
                     Navigator.pop(ctx);
+                    MapLayersState.online = false; // выбор офлайн-вида выключает онлайн-карту
                     _setMode(v.first);
                   },
                 ),
               ),
-              if (MapLayersState.mode != MapMode.scheme)
+              SwitchListTile(
+                secondary: const Icon(Icons.public),
+                title: const Text('Онлайн-карта', style: TextStyle(fontSize: 18)),
+                subtitle: const Text('Карта из интернета (OpenFreeMap). Выкл.: офлайн-карты, как раньше'),
+                value: MapLayersState.online,
+                onChanged: (v) {
+                  Navigator.pop(ctx);
+                  _setOnline(v);
+                },
+              ),
+              if (MapLayersState.mode != MapMode.scheme && !MapLayersState.online)
                 ListTile(
                   leading: const Icon(Icons.satellite_alt),
                   title: const Text('Скачать спутник для этой области', style: TextStyle(fontSize: 17)),
@@ -1909,6 +1956,9 @@ class _MapScreenState extends State<MapScreen> {
     if (start == null) return;
     _routeFrom = null;
     final straight = straightLineText(start.latitude, start.longitude, dest.latitude, dest.longitude);
+    // Онлайн-варианты (машина, пешком, велосипед) считаются параллельно с офлайн-маршрутом.
+    final routeGen = ++_routeGen;
+    final onlineFuture = _online.routes(start.latitude, start.longitude, dest.latitude, dest.longitude);
     String ll(LatLng q) => '${q.latitude.toStringAsFixed(5)},${q.longitude.toStringAsFixed(5)}';
 
     File? tar;
@@ -1958,6 +2008,7 @@ class _MapScreenState extends State<MapScreen> {
         final route = res.best.route;
         _cardOpen = false;
         _alts = res.alternatives;
+        final offlineCount = _alts.length;
         Diag.note(
           'Маршрут',
           'построен по ${p.basename(tar.path)}, реки: ${river == null ? 'нет пакета' : 'есть'}, $ms мс: '
@@ -1968,6 +2019,7 @@ class _MapScreenState extends State<MapScreen> {
         final noRiver = river == null ? '\nЛодка не учитывалась: скачайте «Реки и паромы (лодка)» региона.' : '';
         _routeExtra = '$straight$noRiver$closedMsg';
         await _showAlt(res.bestIndex);
+        unawaited(_addOnlineAlts(routeGen, onlineFuture, offlineCount));
         return;
       } catch (e, st) {
         why = classifyRouteError('$e', duringInit: duringInit, fromInPack: inPack(start), toInPack: inPack(dest));
@@ -1983,6 +2035,16 @@ class _MapScreenState extends State<MapScreen> {
     }
     _mm = null;
     _alts = const [];
+    final online = await onlineFuture;
+    if (routeGen != _routeGen || !mounted) return;
+    if (online.isNotEmpty) {
+      // Офлайн-маршрут не построен: показываем онлайн-варианты.
+      _alts = [for (final o in online) o.toAlternative()];
+      _routeExtra = '$straight\nОфлайн-маршрут не построен. Показаны онлайн-варианты (нужен интернет).';
+      Diag.note('Маршрут онлайн', 'офлайн не построен, онлайн-вариантов: ${online.length}: ${online.map((o) => o.label).join(' | ')}');
+      await _showAlt(0);
+      return;
+    }
     await _setSource('route-alt-src', _empty);
     _routeFc = {
       'type': 'FeatureCollection',
@@ -2024,6 +2086,7 @@ class _MapScreenState extends State<MapScreen> {
     TravelMode.boat => Icons.directions_boat,
     TravelMode.foot => Icons.directions_walk,
     TravelMode.offRoad => Icons.explore,
+    TravelMode.bike => Icons.directions_bike,
   };
 
   static Color _modeColor(TravelMode m) => Color(int.parse('FF${modeColorHex(m).substring(1)}', radix: 16));
@@ -2174,6 +2237,27 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
+  /// Добавить онлайн-варианты к уже показанным офлайн-вариантам, когда они придут.
+  /// Выбранным остаётся офлайн-вариант; онлайн-варианты появляются строками в карточке.
+  Future<void> _addOnlineAlts(int gen, Future<List<OnlineRoute>> f, int offlineCount) async {
+    List<OnlineRoute> online;
+    try {
+      online = await f;
+    } catch (e) {
+      online = const [];
+    }
+    if (gen != _routeGen || !mounted || _mm == null) return;
+    if (online.isEmpty) {
+      Diag.note('Маршрут онлайн', 'онлайн-вариантов нет${_online.lastError == null ? '' : ': ${_online.lastError}'}');
+      return;
+    }
+    if (_alts.length != offlineCount) return; // маршрут уже сменился
+    _alts = [..._alts, for (final o in online) o.toAlternative()];
+    Diag.note('Маршрут онлайн', 'добавлено онлайн-вариантов: ${online.length}: ${online.map((o) => o.label).join(' | ')}');
+    await _setSource('route-alt-src', _altsFc());
+    if (mounted) setState(() {});
+  }
+
   /// Показать вариант [i]: он рисуется цветами этапов, остальные — бледными линиями.
   Future<void> _showAlt(int i) async {
     if (i < 0 || i >= _alts.length) return;
@@ -2295,6 +2379,7 @@ class _MapScreenState extends State<MapScreen> {
     _rec?.snapshot.removeListener(_onRecSnap);
     _bearing.dispose();
     _valhalla.close().catchError((_) {});
+    _online.close();
     super.dispose();
   }
 
