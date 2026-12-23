@@ -15,6 +15,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/region_picker_screen.dart';
+import '../../app/region_prefs.dart';
 import '../../app/regions.dart';
 import '../../core/db/app_database.dart';
 import '../../core/geo/bearing.dart';
@@ -283,7 +285,7 @@ class _MapScreenState extends State<MapScreen> {
   /// После «Регионы и пакеты»: подхватить скачанное без повторного открытия карты.
   Future<void> _openPacks() async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const RegionManagerScreen()),
+      MaterialPageRoute<void>(builder: (_) => RegionManagerScreen(initialRegion: widget.region)),
     );
     if (!mounted) return;
     RegionData.invalidate();
@@ -2360,11 +2362,25 @@ class _MapScreenState extends State<MapScreen> {
     return null;
   }
 
-  void _switchRegion(Region r) {
+  Future<void> _switchRegion(Region r) async {
     if (r.code == widget.region.code) return;
+    try {
+      final db = await AppDatabase.open();
+      await RegionPrefs.saveSelected(db.db, r);
+    } catch (_) {}
+    if (!mounted) return;
     Navigator.of(context).pushReplacement(
       MaterialPageRoute<void>(builder: (_) => MapScreen(region: r)),
     );
+  }
+
+  Future<void> _pickRegionFromMap() async {
+    final chosen = await Navigator.of(context).push<Region>(
+      MaterialPageRoute<Region>(
+        builder: (_) => RegionPickerScreen(current: widget.region),
+      ),
+    );
+    if (chosen != null) await _switchRegion(chosen);
   }
 
   @override
@@ -2414,14 +2430,10 @@ class _MapScreenState extends State<MapScreen> {
             icon: const Icon(Icons.download_for_offline),
             onPressed: _openPacks,
           ),
-          PopupMenuButton<Region>(
-            tooltip: 'Регион',
+          IconButton(
+            tooltip: 'Выбрать регион',
             icon: const Icon(Icons.public),
-            onSelected: _switchRegion,
-            itemBuilder: (_) => [
-              for (final r in kRegions)
-                PopupMenuItem(value: r, child: Text(r.nameRu)),
-            ],
+            onPressed: _pickRegionFromMap,
           ),
           IconButton(
             tooltip: 'Слои',

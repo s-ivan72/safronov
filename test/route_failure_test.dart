@@ -49,7 +49,8 @@ void main() {
     expect(kh.containsPoint(53.72, 91.44), isTrue); // Абакан
     expect(kh.containsPoint(56.01, 92.87), isFalse); // Красноярск
     expect(inAnyRegion(56.01, 92.87), isTrue);
-    expect(inAnyRegion(55.75, 37.6), isFalse); // Москва
+    expect(inAnyRegion(55.75, 37.6), isTrue); // Москва (вся Россия в v0.4.0)
+    expect(inAnyRegion(51.51, -0.13), isFalse); // Лондон (вне РФ)
     for (final r in kRegions) {
       expect(kRegionBoxes.containsKey(r.code), isTrue, reason: r.code);
     }

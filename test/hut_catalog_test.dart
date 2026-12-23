@@ -184,7 +184,7 @@ void main() {
         expect(await AppDatabase.tableExists(v12.db, t), isTrue, reason: t);
       }
       expect(await v12.db.getVersion(), AppDatabase.schemaVersion);
-      expect(AppDatabase.schemaVersion, 13);
+      expect(AppDatabase.schemaVersion, 14);
       await v12.db.close();
     },
   );

@@ -137,7 +137,7 @@ void main() {
       expect((await v12.db.rawQuery('PRAGMA table_info(tracks)')).any((r) => r['name'] == 'distance_m'), isFalse);
       await v12.db.close();
       final v13 = await AppDatabase.openWith(factory: databaseFactoryFfi, path: path, loadSchema: _schema);
-      expect(await v13.db.getVersion(), 13);
+      expect(await v13.db.getVersion(), AppDatabase.schemaVersion);
       final cols = (await v13.db.rawQuery('PRAGMA table_info(tracks)')).map((r) => r['name']).toSet();
       expect(cols, containsAll(['distance_m', 'points_count']));
       final pcols = (await v13.db.rawQuery('PRAGMA table_info(track_points)')).map((r) => r['name']).toSet();

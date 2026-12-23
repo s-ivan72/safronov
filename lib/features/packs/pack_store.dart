@@ -18,6 +18,12 @@ const String kWaterTag = 'packs-water-20261212-2';
 const String kWaterManifestUrl =
     'https://github.com/s-ivan72/safronov/releases/download/$kWaterTag/manifest.json';
 
+/// Пакеты подложек на всю Россию (v0.4.0, собираются пайплайном tools/data/build_russia_basemaps.py).
+/// Необязательный источник: если релиз ещё не выложен, приложение продолжает работать с packs-20261211.
+const String kRussiaMapsTag = 'packs-russia-20261223';
+const String kRussiaManifestUrl =
+    'https://github.com/s-ivan72/safronov/releases/download/$kRussiaMapsTag/manifest.json';
+
 const _ch = MethodChannel('ru.mojnavigator/packs');
 
 /// Состояние пакета на устройстве.
@@ -64,15 +70,26 @@ class PackStore {
 
   Future<String> sha256Of(File f) async => (await _ch.invokeMethod<String>('sha256', {'path': f.path}))!;
 
-  /// Основной список плюс список водных пакетов (если тот недоступен, просто без них).
+  /// Основной список + водные пакеты + общероссийские подложки (необязательные источники пропускаются при ошибке).
   Future<PackManifest> fetchManifest() async {
     final main = await _fetchOne(kManifestUrl, 'manifest.json');
-    try {
-      final water = await _fetchOne(kWaterManifestUrl, 'manifest_water.json');
-      return PackManifest(version: main.version, items: [...main.items, ...water.items]);
-    } catch (_) {
-      return main;
+    final merged = <String, PackItem>{
+      for (final it in main.items) '${it.region}/${it.layer.code}': it,
+    };
+    for (final extra in const [
+      (kWaterManifestUrl, 'manifest_water.json'),
+      (kRussiaManifestUrl, 'manifest_russia.json'),
+    ]) {
+      try {
+        final m = await _fetchOne(extra.$1, extra.$2);
+        for (final it in m.items) {
+          merged['${it.region}/${it.layer.code}'] = it;
+        }
+      } catch (_) {
+        // Необязательный релиз ещё не выложен или недоступен — продолжаем с тем, что есть.
+      }
     }
+    return PackManifest(version: main.version, items: merged.values.toList());
   }
 
   Future<PackManifest> _fetchOne(String url, String cacheName) async {

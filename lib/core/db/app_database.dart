@@ -23,7 +23,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 13;
+  static const int schemaVersion = 14;
 
   static AppDatabase? _instance;
 
@@ -61,6 +61,7 @@ class AppDatabase {
           if (v >= 11) await migrateToV11(db);
           if (v >= 12) await migrateToV12(db);
           if (v >= 13) await migrateTracksToV13(db);
+          if (v >= 14) await migrateToV14(db);
         },
         onUpgrade: (db, oldV, newV) async {
           if (oldV < 2 && newV >= 2) await migrateToV2(db);
@@ -68,6 +69,7 @@ class AppDatabase {
           if (oldV < 11 && newV >= 11) await migrateToV11(db);
           if (oldV < 12 && newV >= 12) await migrateToV12(db);
           if (oldV < 13 && newV >= 13) await migrateTracksToV13(db);
+          if (oldV < 14 && newV >= 14) await migrateToV14(db);
         },
       ),
     );
@@ -184,6 +186,22 @@ class AppDatabase {
     }
     await db.execute(
       "INSERT OR REPLACE INTO data_meta(key, value) VALUES ('schema_version', '12')",
+    );
+  }
+
+  /// Миграция -> 14 (v0.4.0): добавить все регионы РФ в таблицу regions.
+  static Future<void> migrateToV14(DatabaseExecutor db) async {
+    for (final r in kRegions) {
+      await db.insert('regions', {
+        'code': r.code,
+        'name_ru': r.nameRu,
+        'osm_relation': r.osmRelation,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      await db.update('regions', {'name_ru': r.nameRu, 'osm_relation': r.osmRelation},
+          where: 'code = ?', whereArgs: [r.code]);
+    }
+    await db.execute(
+      "INSERT OR REPLACE INTO data_meta(key, value) VALUES ('schema_version', '14')",
     );
   }
 

@@ -81,6 +81,21 @@ class _CrossingsScreenState extends State<CrossingsScreen> {
           ? const Center(child: CircularProgressIndicator())
           : ListView(
               children: [
+                if (!widget.region.hasGuides &&
+                    cat.crossingsIn(widget.region.code).isEmpty &&
+                    _ferries.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Text(
+                          'Для региона «${widget.region.nameRu}» справочник переправ и водных маршрутов ещё не наполнен. '
+                          'Офлайн-карта, компас, запись треков и ваши личные точки («Мои места», «Солонцы», «Рыбалка») работают в полном объёме.',
+                        ),
+                      ),
+                    ),
+                  ),
                 const ListTile(title: Text('Ледовые переправы (официальные сообщения)', style: TextStyle(fontWeight: FontWeight.bold))),
                 if (cat.crossingsIn(widget.region.code).isEmpty)
                   const ListTile(title: Text('В собранных источниках нет')),

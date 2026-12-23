@@ -1,0 +1,57 @@
+name: build-russia-basemaps
+
+# Ручной запуск: нарезает офлайн-подложки (.pmtiles) для выбранного федерального округа РФ
+# (или списка кодов регионов) из Protomaps planet, проверяет лимит 1.9 GiB на файл,
+# загружает в указанный GitHub Release и обновляет общий manifest.json.
+on:
+  workflow_dispatch:
+    inputs:
+      district:
+        description: 'Федеральный округ (cfo, szfo, ufo, skfo, pfo, urfo, sfo, dfo, all)'
+        required: true
+        default: 'pfo'
+      regions:
+        description: 'Или конкретные коды регионов через запятую (перекрывает district), например: orenburg,tatarstan'
+        required: false
+        default: ''
+      planet_url:
+        description: 'URL сборки Protomaps planet.pmtiles (https://build.protomaps.com/YYYYMMDD.pmtiles)'
+        required: true
+        default: 'https://build.protomaps.com/20261220.pmtiles'
+      tag:
+        description: 'Тег предрелиза с общероссийскими подложками'
+        required: true
+        default: 'packs-russia-20261223'
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  basemaps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Освободить место на диске
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Установить go-pmtiles
+        run: |
+          curl -fsSL https://github.com/protomaps/go-pmtiles/releases/download/v1.22.1/go-pmtiles_1.22.1_Linux_x86_64.tar.gz | tar -xz -C /usr/local/bin pmtiles
+          pmtiles --version
+
+      - name: Нарезать .pmtiles и обновить manifest.json
+        run: |
+          ARGS=(--planet "${{ inputs.planet_url }}" --tag "${{ inputs.tag }}" --upload)
+          if [ -n "${{ inputs.regions }}" ]; then
+            ARGS+=(--regions "${{ inputs.regions }}")
+          else
+            ARGS+=(--district "${{ inputs.district }}")
+          fi
+          python3 tools/data/build_russia_basemaps.py "${ARGS[@]}"
