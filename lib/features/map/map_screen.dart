@@ -27,6 +27,8 @@ import '../fishing/fishing_repository.dart';
 import '../fishing/fishing_spot.dart';
 import '../hunting_grounds/hunting_ground_repository.dart';
 import '../hunting_grounds/hunting_grounds_layer.dart';
+import '../hunting_grounds/hunting_pack_store.dart';
+import '../hunting_grounds/hunting_point_card.dart';
 import '../ice_water/ice_water_layer.dart';
 import '../ice_water/ice_water_repository.dart';
 import '../huts/hut_edit_screen.dart';
@@ -1327,9 +1329,8 @@ class _MapScreenState extends State<MapScreen> {
     await c.addLineLayer('areas-src', 'areas-line', const LineLayerProperties(lineColor: '#2E7D32', lineOpacity: 0.85, lineWidth: 3));
     _salt.styleGone();
     _fish.styleGone();
-    final grounds = await HuntingGroundRepository(db)
-        .byRegion(widget.region.code);
-    await HuntingGroundsLayer.add(c, grounds);
+    await HuntingGroundsLayer.addFeatures(c, await _huntingFeatures());
+    unawaited(_refreshHuntingView());
     final obs = await IceWaterRepository(db).latest();
     await IceWaterLayer.add(c, obs);
     // Реки (переключатель «Реки» в слоях) — под маршрутом.
@@ -1815,6 +1816,72 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
+  /// Границы охотугодий из пакетов регионов (assets/hunting) плюс угодья из базы
+  /// (добавленные пользователем или импортированные).
+  Future<List<Map<String, dynamic>>> _huntingFeatures({LatLngBounds? view}) async {
+    final out = <Map<String, dynamic>>[];
+    try {
+      final boxes = regionBoxes();
+      final store = HuntingPackStore.instance;
+      final List<HuntingFeature> feats;
+      if (view == null) {
+        feats = await store.region(widget.region.code);
+      } else {
+        feats = await store.forView(
+          view.southwest.longitude,
+          view.southwest.latitude,
+          view.northeast.longitude,
+          view.northeast.latitude,
+          boxes: boxes,
+          currentRegion: widget.region.code,
+        );
+      }
+      out.addAll([for (final f in feats) f.toFeature()]);
+    } catch (e, st) {
+      Diag.record('Карта (охотугодья)', e, st);
+    }
+    final db = _db;
+    if (db != null) {
+      try {
+        final local = await HuntingGroundRepository(db).byRegion(widget.region.code);
+        out.addAll([for (final g in local) g.toFeature()]);
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  bool _huntingRefreshing = false;
+
+  /// После остановки карты дорисовывает угодья соседних регионов, попавших на экран.
+  Future<void> _refreshHuntingView() async {
+    final c = _controller;
+    if (c == null || !_layersReady || _huntingRefreshing) return;
+    _huntingRefreshing = true;
+    try {
+      final view = await c.getVisibleRegion();
+      final feats = await _huntingFeatures(view: view);
+      if (_layersReady) await HuntingGroundsLayer.updateFeatures(c, feats);
+    } catch (_) {
+    } finally {
+      _huntingRefreshing = false;
+    }
+  }
+
+  bool _huntingCardOpen = false;
+
+  /// Короткое нажатие на карту открывает карточку: чьё охотугодье и контакты региона.
+  Future<void> _onMapClick(Point<double> _, LatLng point) async {
+    if (_pointerMoved || _huntingCardOpen || !mounted) return;
+    _huntingCardOpen = true;
+    try {
+      await HuntingPointCard.show(context, point, widget.region.code);
+    } catch (e, st) {
+      Diag.record('Карта (карточка охотугодья)', e, st);
+    } finally {
+      _huntingCardOpen = false;
+    }
+  }
+
   Future<void> _onLongClick(Point<double> _, LatLng point) async {
     if (_pointerMoved) return; // это было перетаскивание, а не долгое нажатие
     unawaited(_setTarget(point, 'Точка'));
@@ -1941,7 +2008,7 @@ class _MapScreenState extends State<MapScreen> {
     await repo.importFeatureCollection(widget.region.code, fc);
     if (!_layersReady) return;
     try {
-      await HuntingGroundsLayer.update(c, await repo.byRegion(widget.region.code));
+      await HuntingGroundsLayer.updateFeatures(c, await _huntingFeatures());
     } catch (e, st) {
       _mapError('охотугодья', e, st);
     }
@@ -2506,6 +2573,8 @@ class _MapScreenState extends State<MapScreen> {
                       onMapCreated: _onMapCreated,
                       onStyleLoadedCallback: _onStyleLoaded,
                       onMapLongClick: _onLongClick,
+                      onMapClick: _onMapClick,
+                      onCameraIdle: () => unawaited(_refreshHuntingView()),
                     ),
                   ),
                 ),

@@ -1,7 +1,7 @@
 name: moj_navigator
 description: "Мой Навигатор: офлайн-навигация по всей России (карты, компас, треки, точки, охота и рыбалка)."
 publish_to: 'none'
-version: 0.4.0+4020
+version: 0.4.0+4021
 
 environment:
   sdk: ^3.14.2
@@ -37,6 +37,7 @@ flutter:
     - assets/data/
     - assets/icons/
     - assets/packs/
+    - assets/hunting/
     - assets/glyphs/NotoSansRegular/
     - assets/glyphs/NotoSansMedium/
     - assets/glyphs/NotoSansItalic/
