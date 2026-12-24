@@ -2072,9 +2072,9 @@ class _MapScreenState extends State<MapScreen> {
     await _fitRoute([start, dest]);
     final hint = switch (why) {
       RouteFailure.noPack =>
-        '\nСкачайте «Маршруты (пешком)» региона или «Дороги, 5 регионов» (кнопка ⬇ вверху).',
+        '\nСкачайте «Маршруты (пешком)» региона (кнопка ⬇ вверху).',
       RouteFailure.outsidePack when !combined =>
-        '\nДля маршрутов между регионами скачайте «Дороги, 5 регионов» (кнопка ⬇ вверху).',
+        '',
       _ => '',
     };
     if (mounted) setState(() {}); // показать кнопку «Убрать маршрут»

@@ -43,7 +43,7 @@ void main() {
         'altai': 'altai_rep.pmtiles',
         'altai_krai': 'altai_krai.pmtiles',
         'tyva': 'tyva.pmtiles',
-        'krasnoyarsk': 'krasnoyarsk_south.pmtiles',
+        'krasnoyarsk': 'krasnoyarsk.pmtiles',
       };
       for (final e in expected.entries) {
         final r = regionByCode(e.key);

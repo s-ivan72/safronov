@@ -89,7 +89,12 @@ class PackStore {
         // Необязательный релиз ещё не выложен или недоступен — продолжаем с тем, что есть.
       }
     }
-    return PackManifest(version: main.version, items: merged.values.toList());
+    // Общие пакеты на несколько регионов (например, «Дороги, 5 регионов») не предлагаются:
+    // каждый из 85 регионов скачивается отдельно.
+    final items = merged.values
+        .where((it) => it.region != kAllRegionsCode && it.layer != PackLayer.roadsAll)
+        .toList();
+    return PackManifest(version: main.version, items: items);
   }
 
   Future<PackManifest> _fetchOne(String url, String cacheName) async {

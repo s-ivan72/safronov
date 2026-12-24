@@ -145,15 +145,16 @@ const List<Region> kRegions = [
   ),
   Region(
     code: 'krasnoyarsk',
-    nameRu: 'Красноярский край (юг, до Северо-Енисейска)',
+    nameRu: 'Красноярский край',
     district: FederalDistrict.siberian,
     osmRelation: 190090,
-    centerLat: 57.3,
-    centerLon: 93.5,
-    zoom: 5.2,
-    packFile: 'krasnoyarsk_south.pmtiles',
+    centerLat: 66.6,
+    centerLon: 94.9,
+    zoom: 4.0,
+    // Полный край, включая север выше Северо-Енисейска (v0.4.0+4020).
+    packFile: 'krasnoyarsk.pmtiles',
     maxZoom: 13,
-    box: GeoBox(51.72, 84.50, 60.65, 105.56),
+    box: GeoBox(51.72, 74.90, 81.50, 114.80),
     hasGuides: true,
   ),
 

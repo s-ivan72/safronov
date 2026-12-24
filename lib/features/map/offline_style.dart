@@ -33,6 +33,20 @@ Future<Directory> packsDir() async {
 Future<File> regionPackFile(Region r) async =>
     File(p.join((await packsDir()).path, r.packFile));
 
+/// Прежние имена файлов подложек (до v0.4.0+4020): юг Красноярского края.
+/// Уже скачанный старый файл продолжает использоваться, пока не скачан новый.
+const Map<String, String> kLegacyPackFiles = {'krasnoyarsk': 'krasnoyarsk_south.pmtiles'};
+
+/// Старая подложка региона, если она скачана, иначе null.
+Future<File?> legacyRegionPackFile(Region r) async {
+  final name = kLegacyPackFiles[r.code];
+  if (name == null) return null;
+  final f = File(p.join((await packsDir()).path, name));
+  if (!await f.exists()) return null;
+  if (await File('${f.path}.sha256').exists() || await File('${f.path}.version').exists()) return f;
+  return null;
+}
+
 /// Tar-экстракт Valhalla региона: `<documents>/packs/valhalla_<код>.tar`
 Future<File> valhallaTilesFile(Region r) async =>
     File(p.join((await packsDir()).path, 'valhalla_${r.code}.tar'));
@@ -49,9 +63,11 @@ const String kOverviewAsset = 'assets/packs/overview.pmtiles';
 /// (тогда подложки были встроены в APK и копировались с меткой `.version`).
 Future<File?> installedRegionPack(Region r) async {
   final f = await regionPackFile(r);
-  if (!await f.exists()) return null;
-  if (await File('${f.path}.sha256').exists() || await File('${f.path}.version').exists()) return f;
-  return null;
+  if (await f.exists() &&
+      (await File('${f.path}.sha256').exists() || await File('${f.path}.version').exists())) {
+    return f;
+  }
+  return legacyRegionPackFile(r);
 }
 
 /// MapLibre читает PMTiles только с диска (не из APK), поэтому обзорная карта копируется

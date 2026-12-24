@@ -94,7 +94,7 @@ class _RegionManagerScreenState extends State<RegionManagerScreen> {
 
   /// Дополнительный (не домашний) регион по будущей модели монетизации.
   bool _isExtraRegion(String code) {
-    if (code == kAllRegionsCode) return false;
+    if (code == kAllRegionsCode) return false; // общий пакет в списке не показывается
     final home = _homeRegion;
     if (home != null) return home.code != code;
     // Домашний регион ещё не задан: им станет первый выбранный, поэтому выбранный считаем домашним.
@@ -333,19 +333,6 @@ class _RegionManagerScreenState extends State<RegionManagerScreen> {
                     const Divider(height: 1),
                     if (pinned != null && trimmed.isEmpty && !_onlyInstalled)
                       _regionSection(pinned, m, highlight: true),
-                    if (m.find(kAllRegionsCode, PackLayer.roadsAll) != null &&
-                        trimmed.isEmpty &&
-                        !_onlyInstalled) ...[
-                      const ListTile(
-                        title: Text('Общий пакет дорог (Сибирь, 5 регионов)',
-                            style: TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: Text(
-                          'Один пакет дорог на 5 сибирских регионов: маршрут строится через границы регионов.',
-                        ),
-                      ),
-                      _row(m.find(kAllRegionsCode, PackLayer.roadsAll)!),
-                      const Divider(height: 1),
-                    ],
                     if (filtered.isEmpty)
                       const Padding(
                         padding: EdgeInsets.all(24),
