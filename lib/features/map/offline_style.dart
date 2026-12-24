@@ -9,7 +9,7 @@ import '../../app/regions.dart';
 
 /// Версия встроенных подложек. Увеличить при замене файлов в assets/packs:
 /// тогда при запуске файлы скопируются заново.
-const String kPacksVersion = '2026-12-11d';
+const String kPacksVersion = '2026-12-24a';
 
 /// Шрифты подписей (glyphs PBF) в assets/glyphs/<шрифт>/<диапазон>.pbf.
 const List<String> kGlyphFonts = ['NotoSansRegular', 'NotoSansMedium', 'NotoSansItalic'];
@@ -42,7 +42,7 @@ Future<File> valhallaTilesFile(Region r) async =>
 const String kValhallaAllFile = 'valhalla_all5.tar';
 Future<File> valhallaAllTilesFile() async => File(p.join((await packsDir()).path, kValhallaAllFile));
 
-/// Обзорная карта всех 5 регионов (z≤8), встроена в APK: `assets/packs/overview.pmtiles`.
+/// Обзорная карта всей России (z≤6, включая Чукотку за 180°), встроена в APK: `assets/packs/overview.pmtiles`.
 const String kOverviewAsset = 'assets/packs/overview.pmtiles';
 
 /// Скачанная (проверенная по sha256) подложка региона, либо файл, оставшийся от v0.2.1

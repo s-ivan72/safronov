@@ -21,7 +21,9 @@ Future<List<DownloadedArea>> findDownloadedAreas() async {
     for (final r in kRegions) {
       final kinds = <String>{};
       if (await installedRegionPack(r) != null) kinds.add('карта');
-      if (allRoads || await (await valhallaTilesFile(r)).exists()) kinds.add('дороги');
+      // Общий пакет дорог покрывает только 5 исходных регионов Сибири.
+      final roads = (allRoads && r.hasGuides) || await (await valhallaTilesFile(r)).exists();
+      if (roads) kinds.add('дороги');
       if (await File((await satellitePackFile(r)).path).exists()) kinds.add('спутник');
       if (kinds.isNotEmpty) out.add(DownloadedArea(r, kinds));
     }

@@ -38,7 +38,6 @@ class _HomeScreenState extends State<HomeScreen> {
   Region _region = kRegions.first;
   Region? _homeRegion;
   bool _detecting = false;
-  Region? _detectedPromptRegion;
 
   @override
   void initState() {
@@ -72,8 +71,6 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => _detecting = false);
     if (res.region != null) {
       await _selectRegion(res.region!, markOnboarded: true);
-      if (!mounted) return;
-      setState(() => _detectedPromptRegion = res.region);
     } else {
       // Геолокация недоступна или отказано — просто запоминаем и предлагаем выбрать вручную.
       try {
@@ -115,7 +112,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (chosen != null && mounted) {
       await _selectRegion(chosen);
-      setState(() => _detectedPromptRegion = null);
     }
   }
 
@@ -127,7 +123,9 @@ class _HomeScreenState extends State<HomeScreen> {
     if (res.region != null) {
       await _selectRegion(res.region!);
       if (!mounted) return;
-      setState(() => _detectedPromptRegion = res.region);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Ваш регион по GPS: ${res.region!.nameRu}')),
+      );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(res.errorRu ?? 'Не удалось определить регион по GPS')),
@@ -136,8 +134,25 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _open(Widget screen) {
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+  Future<void> _open(Widget screen) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+    // На карте регион можно переключить: после возврата показать актуальный.
+    await _reloadRegion();
+  }
+
+  Future<void> _reloadRegion() async {
+    try {
+      final db = await AppDatabase.open();
+      final selected = await RegionPrefs.loadSelected(db.db);
+      final home = await RegionPrefs.loadHome(db.db);
+      if (!mounted) return;
+      setState(() {
+        _region = selected;
+        _homeRegion = home;
+      });
+    } catch (e, st) {
+      Diag.record('Главный экран (обновление региона)', e, st);
+    }
   }
 
   @override
@@ -217,7 +232,6 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     ];
 
-    final detected = _detectedPromptRegion;
     return Scaffold(
       appBar: AppBar(title: const Text('Мой Навигатор')),
       body: ListView(
@@ -284,56 +298,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
-          if (detected != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-              child: Card(
-                color: Theme.of(context).colorScheme.primaryContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Вы в регионе «${detected.nameRu}» — скачать офлайн-карту?',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: Theme.of(context).colorScheme.onPrimaryContainer,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          FilledButton.icon(
-                            onPressed: () {
-                              setState(() => _detectedPromptRegion = null);
-                              _open(
-                                RegionManagerScreen(
-                                  initialRegion: detected,
-                                  autoDownloadBasemap: true,
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.download, size: 18),
-                            label: const Text('Скачать карту'),
-                          ),
-                          TextButton(
-                            onPressed: _pickRegion,
-                            child: const Text('Другой регион'),
-                          ),
-                          TextButton(
-                            onPressed: () => setState(() => _detectedPromptRegion = null),
-                            child: const Text('Позже'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
           SwitchListTile(
             title: const Text('Безопасный режим (без карты)'),
             subtitle: const Text(

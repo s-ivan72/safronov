@@ -30,14 +30,16 @@ jobs:
           flutter-version: '3.50.2'
           cache: true
 
-      # Лёгкий APK v0.4.0: внутри только обзорная карта (z≤8, ~6 МБ) и шрифты, без вшивания 207+ МБ подложек. Подробные карты по регионам РФ
+      # Лёгкий APK v0.4.0: внутри только обзорная карта всей России (z≤6, ~12 МБ) и шрифты, без вшивания 207+ МБ подложек. Подробные карты по регионам РФ
       # скачиваются в приложении («Регионы и пакеты») из релиза packs-20261211 (в git их нет).
       - name: Скачать обзорную карту в assets/packs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p assets/packs
-          gh release download packs-20261211 --repo "$GITHUB_REPOSITORY" --dir assets/packs --pattern 'overview.pmtiles' --clobber
+          # v0.4.0+4019: обзорная карта всей России (z≤6) вместо обзорной карты 5 регионов Сибири.
+          gh release download packs-russia-20261223 --repo "$GITHUB_REPOSITORY" --dir assets/packs --pattern 'overview_russia_20261224.pmtiles' --clobber
+          mv assets/packs/overview_russia_20261224.pmtiles assets/packs/overview.pmtiles
           ls -la assets/packs
 
       - run: flutter --version

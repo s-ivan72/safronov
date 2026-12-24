@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/region_prefs.dart';
 import '../../app/regions.dart';
+import '../../core/db/app_database.dart';
 import '../map/offline_style.dart' show installedRegionPack;
 import 'pack_manifest.dart';
 import 'pack_store.dart';
@@ -13,12 +15,10 @@ class RegionManagerScreen extends StatefulWidget {
     super.key,
     this.store,
     this.initialRegion,
-    this.autoDownloadBasemap = false,
   });
 
   final PackStore? store;
   final Region? initialRegion;
-  final bool autoDownloadBasemap;
 
   @override
   State<RegionManagerScreen> createState() => _RegionManagerScreenState();
@@ -29,7 +29,6 @@ class _RegionManagerScreenState extends State<RegionManagerScreen> {
   final TextEditingController _search = TextEditingController();
   String _query = '';
   bool _onlyInstalled = false;
-  bool _autoStarted = false;
 
   PackManifest? _manifest;
   String? _error;
@@ -38,6 +37,10 @@ class _RegionManagerScreenState extends State<RegionManagerScreen> {
   final Set<String> _localBasemaps = {};
   final Map<String, double> _progress = {};
   final Map<String, CancelToken> _running = {};
+
+  /// Домашний (первый) регион: по будущей модели он бесплатный, дополнительные регионы платные.
+  Region? _homeRegion;
+  final Set<String> _paidNoticeShown = {};
 
   String _key(PackItem it) => '${it.region}/${it.layer.code}';
 
@@ -64,6 +67,7 @@ class _RegionManagerScreenState extends State<RegionManagerScreen> {
           _progress[_key(it)] = (await _store.partialBytes(it)) / it.size;
         }
       }
+      await _loadHomeRegion();
       _localBasemaps.clear();
       for (final r in kRegions) {
         if (await installedRegionPack(r) != null) {
@@ -75,24 +79,59 @@ class _RegionManagerScreenState extends State<RegionManagerScreen> {
         _manifest = m;
         _free = free;
       });
-      if (widget.autoDownloadBasemap && !_autoStarted && widget.initialRegion != null) {
-        _autoStarted = true;
-        final item = m.find(widget.initialRegion!.code, PackLayer.basemap);
-        if (item == null) {
-          _snack(
-            'Подробная карта для региона «${widget.initialRegion!.nameRu}» ещё готовится к выгрузке. '
-            'Пока доступна обзорная офлайн-карта.',
-          );
-        } else if (_states[_key(item)] != PackState.installed) {
-          await _download(item);
-        }
-      }
     } catch (e) {
       if (mounted) setState(() => _error = 'Не удалось получить список пакетов: нужна сеть. ($e)');
     }
   }
 
+  Future<void> _loadHomeRegion() async {
+    try {
+      final db = await AppDatabase.open();
+      final home = await RegionPrefs.loadHome(db.db);
+      if (mounted) setState(() => _homeRegion = home);
+    } catch (_) {}
+  }
+
+  /// Дополнительный (не домашний) регион по будущей модели монетизации.
+  bool _isExtraRegion(String code) {
+    if (code == kAllRegionsCode) return false;
+    final home = _homeRegion;
+    if (home != null) return home.code != code;
+    // Домашний регион ещё не задан: им станет первый выбранный, поэтому выбранный считаем домашним.
+    final initial = widget.initialRegion;
+    return initial != null && initial.code != code;
+  }
+
+  /// Сообщение о будущей платной подписке показывается только при нажатии «Скачать»
+  /// у дополнительного региона. Ничего не блокирует: оплата пока не подключена.
+  Future<void> _maybeShowPaidNotice(PackItem it) async {
+    if (!_isExtraRegion(it.region) || _paidNoticeShown.contains(it.region)) return;
+    _paidNoticeShown.add(it.region);
+    if (!mounted) return;
+    final name = tryRegionByCode(it.region)?.nameRu ?? it.region;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.workspace_premium_outlined),
+        title: const Text('Дополнительный регион'),
+        content: Text(
+          'Регион «$name» не ваш домашний. В будущем дополнительные регионы будут доступны '
+          'по платной подписке, а первый (домашний) регион останется бесплатным.\n\n'
+          'Сейчас оплата не подключена: скачивание начнётся бесплатно.',
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Понятно, скачать'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _download(PackItem it) async {
+    await _maybeShowPaidNotice(it);
+    if (!mounted) return;
     final k = _key(it);
     final token = CancelToken();
     setState(() {
@@ -326,7 +365,8 @@ class _RegionManagerScreenState extends State<RegionManagerScreen> {
                             style: const TextStyle(fontWeight: FontWeight.bold),
                           ),
                           children: [
-                            for (final r in entry.value) _regionSection(r, m),
+                            for (final r in entry.value)
+                              if (pinned == null || r.code != pinned.code) _regionSection(r, m),
                           ],
                         ),
                   ],

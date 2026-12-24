@@ -1966,7 +1966,11 @@ class _MapScreenState extends State<MapScreen> {
     File? tar;
     var combined = false;
     final all = await valhallaAllTilesFile();
-    if (await all.exists()) {
+    final regional = await valhallaTilesFile(widget.region);
+    if (await regional.exists()) {
+      tar = regional;
+    } else if (widget.region.hasGuides && await all.exists()) {
+      // Общий пакет «Дороги, 5 регионов» покрывает только исходные регионы Сибири.
       tar = all;
       combined = true;
     } else {
